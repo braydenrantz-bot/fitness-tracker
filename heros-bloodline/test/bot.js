@@ -21,6 +21,7 @@ class Bot {
         for (let k = 0; k < (1 << free.length) - 1; k++) { let v = 0; for (let q = 0; q < this.o.tries; q++) { const fs = []; for (let i = 0; i < D.length; i++) { if (D[i].gone) continue; const at = free.indexOf(i); fs.push(at < 0 || (k >> at) & 1 ? s.hero.dice[i][D[i].i] : s.hero.dice[i][(this.r() * 6) | 0]); } v += this.worth(g.tally(fs, f.rr - 1, m), m); } v = v / this.o.tries + 0.02; if (v > best) { best = v; mask = k; } }
         if (this.r() < this.o.slip) mask = (this.r() * ((1 << free.length) - 1)) | 0; if (mask < 0) break; free.forEach((i, at) => { D[i].lock = (mask >> at) & 1; }); if (!g.reroll()) break; this.secs += 3.2;
       }
+      if (g.calls() && s.fight.type !== 'fight') { const t = g.tally(); let c = -1, n = 0; f.dice.forEach((d, i) => { const q = g.face(i); if (q && q.by && (q.t === t.topOf || q.t === 'w') && q.n > n) { n = q.n; c = i; } }); if (c >= 0) g.call(c); }
       this.turns++; this.secs += 6; g.strike();
     }
     if (n >= 80) throw new Error('endless fight ' + JSON.stringify(s.fight && s.fight.foes));
