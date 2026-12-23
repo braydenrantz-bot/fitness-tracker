@@ -26,5 +26,5 @@ export function SnowSetup(app) {
   }
   main(); void ICONS;
   const el = h('div.screen', card);
-  return { el, enter() { app.stage.home(); }, layout() { const { rig, stage } = app; const wide = rig.el.dataset.shape === 'wide'; stage.wordAt = 0.2; stage.setFrame(wide ? { x: rig.w * 0.36, y: 0, w: rig.w * 0.64, h: rig.h * 0.96 } : { x: 0, y: 0, w: rig.w, h: Math.max(180, card.offsetTop + 60) }); } };
+  return { el, enter() { app.stage.home(); }, layout() { const { rig, stage } = app; const wide = rig.el.dataset.shape === 'wide'; stage.wordAt = 0.2; stage.setFrame(wide ? app.beside(card) : { x: 0, y: 0, w: rig.w, h: Math.max(180, card.offsetTop + 60) }); } };
 }

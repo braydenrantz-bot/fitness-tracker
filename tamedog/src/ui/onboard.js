@@ -80,6 +80,6 @@ export function Onboard(app, { from = null, step = null } = {}) {
     app.keepAwake(true); if (again && app.d.ready) steps.level(); else steps.stance();
   }
 
-  const layout = () => { const { rig, stage } = app; const wide = rig.el.dataset.shape === 'wide'; stage.wordAt = wide ? 0.21 : 0.24; stage.setFrame(wide ? { x: rig.w * 0.36, y: 0, w: rig.w * 0.64, h: rig.h * 0.96 } : { x: 0, y: 0, w: rig.w, h: Math.max(190, card.offsetTop + 34) }); };
+  const layout = () => { const { rig, stage } = app; const wide = rig.el.dataset.shape === 'wide'; stage.wordAt = wide ? 0.21 : 0.24; stage.setFrame(wide ? app.beside(card) : { x: 0, y: 0, w: rig.w, h: Math.max(190, card.offsetTop + 34) }); };
   return { el, enter() { app.stage.home(); steps[(canThrow || step !== 'safety') && step ? step : again && canThrow ? 'safety' : 'hello'](); }, leave() { gone = true; }, sample(s) { feel?.(s); }, layout };
 }

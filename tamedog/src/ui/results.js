@@ -11,7 +11,7 @@ import { DOGS } from '../game/snow.js';
 import { shareLine, sharePoster } from '../platform/share.js';
 import { Home } from './home.js';
 
-const frameFor = (app, sheet) => { const { rig, stage } = app; const wide = rig.el.dataset.shape === 'wide'; stage.setFrame(wide ? { x: rig.w * 0.40, y: rig.h * 0.03, w: rig.w * 0.58, h: rig.h * 0.80 } : { x: 0, y: rig.inset[0], w: rig.w, h: Math.max(150, sheet.offsetTop - rig.inset[0] + 4) }); };
+const frameFor = (app, sheet) => { const { rig, stage } = app; const wide = rig.el.dataset.shape === 'wide'; stage.setFrame(wide ? app.beside(sheet, 0.03, 0.8) : { x: 0, y: rig.inset[0], w: rig.w, h: Math.max(150, sheet.offsetTop - rig.inset[0] + 4) }); };
 
 export function Results(app, { run, best, mode, control, rival, path }) {
   const g = gradeRun(mode, run.total); const b = run.best; const name = MODES[mode].name;
@@ -20,7 +20,7 @@ export function Results(app, { run, best, mode, control, rival, path }) {
     : best.record && best.was ? `New best. ${num(run.total - best.was)} more than last time.` : best.record ? 'First one on the board.' : g.next && run.total > best.now * 0.8 ? `${num(best.now - run.total)} short of your best.` : `Your best is ${num(best.now)}.`;
   const next = g.next ? `${num(g.next - run.total)} more makes it a ${{ green: 'blue square', blue: 'black diamond', black: 'double black' }[g.sign]} run.` : 'A double black run. There is nothing harder.';
   const send = h('button.btn.line', { 'aria-label': 'Challenge a friend', onclick: () => shareLine(app, { run, code: encodeLine(run, app.d.name), path }) }, raw(ICONS.share), 'Challenge');
-  const pic = h('button.btn.line', { onclick: () => sharePoster(app, { jump: b, path, total: run.total, name }) }, raw(ICONS.share), 'Share poster');
+  const pic = h('button.btn.line', { onclick: () => sharePoster(app, { jump: b, path }) }, raw(ICONS.share), 'Share poster');
   const sheet = h('div.sheet',
     h('div.total', h('div', h('div', { style: { fontWeight: 700, fontSize: '16px', marginBottom: '7px' } }, `${name}, ${control === 'throw' ? 'throwing' : 'flicking'}`), big), h('div', { style: { display: 'grid', justifyItems: 'end', gap: '5px', fontWeight: 600, fontSize: '14px' } }, raw(SIGNS[g.sign].replace('<svg', '<svg style="height:38px"')), SIGN_NAMES[g.sign])),
     h('p.verdict', { 'data-focus': true, tabindex: '-1' }, `${verdict} ${next}`),
@@ -28,7 +28,9 @@ export function Results(app, { run, best, mode, control, rival, path }) {
     h('div.earned', h('span', { style: { display: 'inline-flex', gap: '6px', alignItems: 'center' } }, raw(ICONS.flake.replace('<svg', '<svg width="19" height="19"')), `${run.flakes} flakes earned`), h('span', `Top flow ×${run.topFlow}`)),
     h('div.row2', mode === 'lap' ? send : pic, h('button.btn.red', { onclick: () => app.play({ mode, rival }) }, 'Ride again')),
     h('button.btn.quiet', { style: { width: '100%', marginTop: '4px' }, onclick: () => app.show(Home) }, 'Back to the lodge'));
-  const el = h('div.screen.results', sheet);
+  const el = h('div.screen.results', sheet); const list = sheet.querySelector('.jumps');
+  // On a small phone the score sheet scrolls: fade its end so that shows.
+  const fade = () => list.classList.toggle('fades', list.scrollHeight - list.clientHeight - list.scrollTop > 6); list.addEventListener('scroll', fade, { passive: true });
   return {
     el,
     enter() {
@@ -36,7 +38,7 @@ export function Results(app, { run, best, mode, control, rival, path }) {
       app.stage.setStance(app.d.stance); app.wear(app.d.board); app.layoutOnce = null; frameFor(app, sheet); app.stage.poster(p.path, { switched: p.switched, instant: true });
       countUp(big, 0, run.total, 900, (k) => app.sound.play('count', k)); setTimeout(() => app.sound.play(best.record || (rival && run.total > rival.total) ? 'win' : 'cowbell'), 820);
     },
-    layout() { frameFor(app, sheet); },
+    layout() { fade(); frameFor(app, sheet); },
   };
 }
 
@@ -48,5 +50,5 @@ export function SnowResult(app, { game, level, again }) {
   const card = h('div.card', dog ? h('div', { style: { width: '118px', marginBottom: '10px' } }, raw(dogHeadSVG({ mood: youWon ? 'wince' : 'stoked', goggles: youWon ? 'up' : 'down' }))) : null, h('h2', { 'data-focus': true, tabindex: '-1' }, head), h('p', text), h('p', `${sets} ${sets === 1 ? 'trick was' : 'tricks were'} set, ${game.log.filter((o) => o.kind === 'matched').length} matched.`),
     h('div.stack', h('button.btn.red', { onclick: again }, 'Play again'), h('button.btn.quiet', { onclick: () => app.show(Home) }, 'Back to the lodge')));
   const el = h('div.screen', card);
-  return { el, enter() { app.stage.home(); app.sound.play(youWon || !dog ? 'win' : 'lose'); }, layout() { const { rig, stage } = app; const wide = rig.el.dataset.shape === 'wide'; stage.wordAt = 0.2; stage.setFrame(wide ? { x: rig.w * 0.36, y: 0, w: rig.w * 0.64, h: rig.h * 0.96 } : { x: 0, y: 0, w: rig.w, h: Math.max(180, card.offsetTop + 40) }); } };
+  return { el, enter() { app.stage.home(); app.sound.play(youWon || !dog ? 'win' : 'lose'); }, layout() { const { rig, stage } = app; const wide = rig.el.dataset.shape === 'wide'; stage.wordAt = 0.2; stage.setFrame(wide ? app.beside(card) : { x: 0, y: 0, w: rig.w, h: Math.max(180, card.offsetTop + 40) }); } };
 }

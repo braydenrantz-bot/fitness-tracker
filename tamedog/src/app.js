@@ -7,6 +7,9 @@ import { designById } from './scene/designs.js';
 import { SKIES } from './scene/world.js';
 import { coarse } from './platform/rig.js';
 
+const light = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => { const v = parseInt(hex.slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+const contrast = (a, b) => { const [x, y] = [light(a), light(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+
 /** How battered a board looks. Only the cracked one keeps count. */
 export const wearOf = (id, d) => (id === 'cracked' ? { wear: d.stats.bails > 100 ? 3 : d.stats.bails > 50 ? 2 : 1 } : {});
 
@@ -39,9 +42,13 @@ export class App {
     this.stage.setSky(sky); this.wear(board); this.stage.setStance(stance);
     const p = SKIES[sky] || SKIES.bluebird; const s = this.rig.el.style;
     s.setProperty('--ink', p.ink); s.setProperty('--paper', p.paper); s.setProperty('--shade', p.snow[1]); s.setProperty('--cast', p.snow[2]); s.setProperty('--deep', p.sky[0]); s.setProperty('--behind', p.sky[1]);
+    s.setProperty('--hud', contrast(p.paper, p.sky[1]) > contrast(p.ink, p.sky[1]) ? p.paper : p.ink); // pale skies need dark lettering
     document.body.style.background = p.sky[0];
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', p.sky[0]);
   }
+
+  /** On a wide screen: the space to the right of a panel, for the 3D scene. y and h are shares of the height. */
+  beside(panel, y = 0, h = 0.96) { const x = panel.offsetLeft + panel.offsetWidth + 18; return { x, y: this.rig.h * y, w: this.rig.w - x - 8, h: this.rig.h * h }; }
 
   wear(id) { this.stage.setDesign(designById(id).id, wearOf(id, this.d)); }
 

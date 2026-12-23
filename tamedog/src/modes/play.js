@@ -75,7 +75,8 @@ class Controller {
   layout() {
     const { rig, stage } = this.app; const wide = rig.el.dataset.shape === 'wide';
     this.wide = wide; const top = 62 + rig.inset[0];
-    if (this.phase === 'ready' || (this.phase === 'air' && this.control === 'throw')) { const foot = this.prompt ? this.prompt.offsetHeight + 34 + rig.inset[2] : 30; const ask = this.ask.childElementCount ? 52 : 0; stage.setFrame({ x: 0, y: top + ask, w: rig.w, h: Math.max(200, rig.h - top - ask - foot) }); this.spot = stage.deckSpot(); this.input.centre = this.spot; this.#placeGuide(); } else if (this.phase === 'air') stage.setFrame({ x: 0, y: 0, w: rig.w, h: rig.h - 60 });
+    // A swipe across the nose needs room above the board.
+    if (this.phase === 'ready' || (this.phase === 'air' && this.control === 'throw')) { const foot = this.prompt ? this.prompt.offsetHeight + 34 + rig.inset[2] : 30; const ask = this.ask.childElementCount ? (this.guide && this.stroke.off > 0.3 ? 82 : 52) : 0; stage.setFrame({ x: 0, y: top + ask, w: rig.w, h: Math.max(200, rig.h - top - ask - foot) }); this.spot = stage.deckSpot(); this.input.centre = this.spot; this.#placeGuide(); } else if (this.phase === 'air') stage.setFrame({ x: 0, y: 0, w: rig.w, h: rig.h - 60 });
     else if (this.card) this.#placePoster();
   }
 
@@ -137,7 +138,7 @@ class Controller {
     if (!id) { this.app.stage.demo?.(null); this.guide?.remove(); this.guide = null; return; }
     const t = parseId(id); if (!calm()) this.app.stage.demo(idealPath(t, o), { loop: 0.95 + 0.22 * (t.flips + t.spin / 360) });
     const s = this.control === 'flick' && strokeFor(id, o); if (!s) return;
-    this.stroke = s; this.layer.insertAdjacentHTML('afterbegin', '<svg class="guide" aria-hidden="true"><path class="lane"/><path class="run" pathLength="100"/><path class="tip"/></svg>'); this.guide = this.layer.firstElementChild; this.#placeGuide();
+    this.stroke = s; this.layer.insertAdjacentHTML('afterbegin', '<svg class="guide" aria-hidden="true"><path class="lane"/><path class="run" pathLength="100"/><path class="tip"/></svg>'); this.guide = this.layer.firstElementChild; this.layout();
   }
 
   #placeGuide() {
@@ -165,20 +166,19 @@ class Controller {
   }
 
   #words(want, o) {
-    const thr = this.control === 'throw';
-    if (want) return [this.game ? `${this.game.player.name}, your turn` : 'How to do it', thr ? howTo(want, o) : howToFlick(want, o)];
-    if (this.game) return [`${this.game.player.name}: set a trick`, 'Anything you land, they have to match.'];
+    const thr = this.control === 'throw'; const me = this.game?.player.name === 'You';
+    if (want) return [!this.game ? 'How to do it' : me ? 'Your turn' : `${this.game.player.name}, your turn`, thr ? howTo(want, o) : howToFlick(want, o)];
+    if (this.game) return [me ? 'Set a trick' : `${this.game.player.name}: set a trick`, 'Anything you land, they have to match.'];
     const n = this.run?.n || 0;
-    if (thr) return ['Throw it', n ? 'Whenever you are ready. A new trick each time builds flow.' : 'Hold it flat, screen up. Low and spinny beats high.'];
+    if (thr) return ['Throw it', !n ? 'Hold it flat, screen up. Low and spinny beats high.' : n > 1 && this.app.d.grabs && !Object.values(this.app.d.tricks).some((t) => t.grabs?.length) ? 'Catch it with a finger on an edge of the glass and you get a grab.' : 'Whenever you are ready. A new trick each time builds flow.'];
     return ['Swipe the board', n > 1 ? 'Middle flips it, ends spin it. New tricks build flow.' : 'Through the middle flips it. Across an end spins it.'];
   }
 
   #stanceChip() {
     if (!this.switched && this.control !== 'throw') return h('span');
     const label = this.switched ? 'Switch' : this.stance === 'goofy' ? 'Goofy' : 'Regular';
-    if (this.control !== 'throw') return h('div.stance-chip', { title: 'Riding tail first' }, label);
-    const b = h(`button.stance-chip.hit${this.switched ? '' : '.off'}`, { 'aria-label': `Riding ${label}. Tap to change.` }, label);
-    b.addEventListener('click', () => { if (this.phase === 'ready') this.app.turnRound(!this.app.rig.flip); }); return b;
+    // Only a label: it sits where fingers grip the phone, and the picture finds the right way up by itself.
+    return h(`div.stance-chip${this.switched ? '' : '.off'}`, { title: this.switched ? 'Riding tail first' : 'Your stance' }, label);
   }
 
   #setSwitch(on) { this.switched = on; this.input.switched = on; if (this.phase === 'ready') this.#ready(); }
@@ -266,7 +266,7 @@ class Controller {
     const width = wide ? Math.min(640, rig.w * 0.5) : Math.min(rig.w - 36, 560); const k = wide ? Math.min(1.15, Math.max(0.62, rig.h / 860)) : (short ? 0.80 : 1) * Math.min(1.25, Math.max(0.85, width / 354));
     const L = lockup(c.lines.map((l) => ({ ...l, cap: l.cap * k })), width);
     c.el.replaceChildren(...[L.el, c.extra].filter(Boolean));
-    const below = wide ? 104 : short ? 112 : 158; const top = Math.round(rig.h - rig.inset[2] - below - L.height);
+    const below = wide ? 104 : !short ? 158 : this.game?.players.some((p) => p.dog) ? 148 : 112; const top = Math.round(rig.h - rig.inset[2] - below - L.height);
     Object.assign(c.el.style, { left: '0', right: '0', width: 'auto', top: `${top}px`, padding: `0 ${(rig.w - width) / 2}px` });
     c.width = width; stage.setFrame({ x: 0, y: (wide ? 14 : 52) + rig.inset[0], w: rig.w, h: top - (wide ? 14 : 52) - rig.inset[0] + 5 });
   }

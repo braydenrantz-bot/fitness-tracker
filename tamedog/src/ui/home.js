@@ -55,7 +55,7 @@ export function Home(app, { hello = false } = {}) {
     layout() {
       const { rig, stage } = app; const wide = rig.el.dataset.shape === 'wide'; const st = rig.inset[0];
       stage.wordAt = wide ? 0.21 : (st * 0.55 + rig.h * 0.118) / (nav.offsetTop - 14);
-      stage.setFrame(wide ? { x: rig.w * 0.36, y: 0, w: rig.w * 0.64, h: rig.h * 0.96 } : { x: 0, y: 0, w: rig.w, h: nav.offsetTop - 14 });
+      stage.setFrame(wide ? app.beside(nav) : { x: 0, y: 0, w: rig.w, h: nav.offsetTop - 14 });
       stage.update(0);
       const s = stage.homeSpot(wide ? -0.62 : -0.44); const hh = s.metre * 1.06; const w = hh * (176 / 242);
       spot = { x: s.x, y: s.y, h: hh };

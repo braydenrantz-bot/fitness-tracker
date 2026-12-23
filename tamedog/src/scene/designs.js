@@ -391,6 +391,12 @@ export function paint(design, side, px = 512, opts) {
 
 export const bake = (design, px = 512, opts) => ({ ...design, top: paint(design, 'top', px, opts), base: paint(design, 'base', px, opts) });
 
+/** A flat picture of a board from above, nose up. */
+export function boardPicture(design, width) {
+  const c = document.createElement('canvas'); const img = paint(design, 'top', width); c.width = width; c.height = img.height;
+  const x = c.getContext('2d'); outline(x, c.width, c.height); x.clip(); x.drawImage(img, 0, 0); return c;
+}
+
 /** Board outline as a canvas path, nose up, for flat pictures of a board. */
 export function outline(c, w, h) {
   c.beginPath();

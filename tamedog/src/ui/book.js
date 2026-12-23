@@ -1,22 +1,36 @@
 // The trickbook, set as a resort's trail report: a lamp lights for every trick
 // you have landed.
 
-import { h, raw, num, plural } from './dom.js';
+import { h, raw, num, plural, calm } from './dom.js';
 import { ICONS, SIGNS, SIGN_NAMES } from './icons.js';
 import { lockup } from './type.js';
 import { ALL_IDS, BOOK, GRABS, basePoints, howTo, inBook, nameParts, parseId, rating, trickName } from '../core/tricks.js';
 import { howToFlick } from '../input/flick.js';
 import { idealPath } from '../core/sim.js';
+import { designById, boardPicture } from '../scene/designs.js';
 import { Home } from './home.js';
+
+// Where to put a finger, drawn on the player's own board.
+function grabMap(app) {
+  const got = new Set(Object.values(app.d.tricks).flatMap((t) => t.grabs || [])); const goofy = app.d.stance === 'goofy'; const x = (toe) => ((toe ? 1 : -1) * (goofy ? -1 : 1) > 0 ? 84 : 16);
+  const spots = { nose: [50, 7], melon: [x(0), 33], mute: [x(1), 33], stale: [x(0), 66], indy: [x(1), 66], tail: [50, 93] };
+  const tag = (id, where) => h(`div.tag.${where}`, h('b', GRABS[id].name), h('span', h(`i.lamp${got.has(id) ? '.on' : ''}`), `×${GRABS[id].mult}`));
+  const side = (id) => (spots[id][0] > 50 ? 'r' : 'l'); const more = (id, text) => h('li', h('div.row', h(`i.lamp${got.has(id) ? '.on' : ''}`), h('i'), h(`span${got.has(id) ? '' : '.closed'}`, GRABS[id].name, h('small', text)), h('span.count', `×${GRABS[id].mult}`)));
+  return h('section', { 'data-sec': 'grabs' }, h('h3', 'Grabs'), h('p.blurb', app.control === 'throw' ? 'Catch the phone with a finger on one of these spots. It multiplies the trick.' : 'Tap one of these spots to land. It multiplies the trick.'),
+    h('div.grabmap', tag('nose', 'top'), tag('melon', `front.${side('melon')}`), tag('mute', `front.${side('mute')}`), h('div.deck', { 'aria-hidden': 'true' }, boardPicture(designById(app.d.board), 220), Object.values(spots).map(([l, t]) => h('i', { style: { left: `${l}%`, top: `${t}%` } }))), tag('stale', `back.${side('stale')}`), tag('indy', `back.${side('indy')}`), tag('tail', 'bottom')),
+    h('ul', more('method', 'A Melon, held for a second'), more('truck', 'Two fingers, one on each edge')));
+}
 
 export function Book(app, { at = null } = {}) {
   const T = app.d.tricks; const landed = Object.keys(T).filter(inBook).length; const off = Object.keys(T).filter((id) => !inBook(id) && parseId(id)).sort((a, b) => basePoints(b) - basePoints(a));
   const row = (id) => { const t = T[id]; return h('li', h('button', { 'aria-label': `${trickName(id)}, ${SIGN_NAMES[rating(id)]}, ${t ? `landed ${t.n} times` : 'not landed yet'}`, onclick: () => app.show(Trick, id), 'data-id': id }, h(`i.lamp${t ? '.on' : ''}`), raw(SIGNS[rating(id)]), h(`span${t ? '' : '.closed'}`, trickName(id)), h('span.count', t ? `×${num(t.n)}` : ''), raw(ICONS.next.replace('<svg', '<svg class="go"')))); };
   const scroll = h('div.scroll',
     h('div.sum', h('b', `${landed}`), h('span', `of ${ALL_IDS.length} trails open`)), h('div.bar', h('i', { style: { width: `${(100 * landed) / ALL_IDS.length}%` } })),
-    BOOK.map((g) => h('section', h('h3', g.name), h('p.blurb', g.blurb), h('ul', g.ids.map(row)))),
+    BOOK.map((g) => h('section', { 'data-sec': g.key }, h('h3', g.name), h('p.blurb', g.blurb), h('ul', g.ids.map(row)))), grabMap(app),
     h('section', h('h3', 'Off the map'), h('p.blurb', off.length ? 'Real landings that are not in the book.' : 'Land something that is not in the book and it turns up here.'), h('ul', off.map((id) => h('li', h('div.row', h('i.lamp.on'), raw(SIGNS[rating(id)]), h('span', trickName(id)), h('span.count', `×${num(T[id].n)}`)))))));
-  const el = h('div.screen', h('div.page.report', h('header', h('button.round', { 'aria-label': 'Back', onclick: () => app.show(Home) }, raw(ICONS.back)), h('h2', { 'data-focus': true, tabindex: '-1' }, 'Trail report')), scroll));
+  const go = (key) => { const s = scroll.querySelector(`[data-sec="${key}"]`); scroll.scrollTo({ top: s.offsetTop, behavior: calm() ? 'auto' : 'smooth' }); };
+  const legs = h('nav.legs', { 'aria-label': 'Jump to' }, [...BOOK.map((g) => [g.key, g.name]), ['grabs', 'Grabs']].map(([k, name]) => h('button', { onclick: () => go(k) }, name)));
+  const el = h('div.screen', h('div.page.report', h('header', h('button.round', { 'aria-label': 'Back', onclick: () => app.show(Home) }, raw(ICONS.back)), h('h2', { 'data-focus': true, tabindex: '-1' }, 'Trail report')), legs, scroll));
   return { el, enter() { app.stage.home(); if (at) scroll.querySelector(`[data-id="${at}"]`)?.scrollIntoView({ block: 'center' }); }, layout() { cover(app); } };
 }
 
@@ -39,7 +53,7 @@ export function Trick(app, first) {
       h('div.pager', h('button.btn.line', { 'aria-label': 'Previous trick', onclick: () => step(-1) }, raw(ICONS.back)), h('button.btn.red', { onclick: () => app.play({ mode: 'free', target: id }) }, 'Practise this'), h('button.btn.line', { 'aria-label': 'Next trick', onclick: () => step(1) }, raw(ICONS.next))));
     const turn = parseId(id); app.stage.table(idealPath(turn, opts), { loop: 1.5 + 0.35 * (turn.flips + turn.spin / 360) }); layout();
   }
-  const layout = () => { const { rig, stage } = app; const wide = rig.el.dataset.shape === 'wide'; stage.setFrame(wide ? { x: rig.w * 0.42, y: rig.h * 0.08, w: rig.w * 0.56, h: rig.h * 0.78 } : { x: 0, y: rig.inset[0] + 40, w: rig.w, h: Math.max(140, sheet.offsetTop - rig.inset[0] - 44) }); };
+  const layout = () => { const { rig, stage } = app; const wide = rig.el.dataset.shape === 'wide'; stage.setFrame(wide ? app.beside(sheet, 0.08, 0.78) : { x: 0, y: rig.inset[0] + 40, w: rig.w, h: Math.max(140, sheet.offsetTop - rig.inset[0] - 44) }); };
   const el = h('div.screen', h('div.topbar', h('button.round', { 'aria-label': 'Back to the trail report', onclick: () => app.show(Book, { at: id }) }, raw(ICONS.back)), h('span.money', plural(ALL_IDS.length - Object.keys(app.d.tricks).filter(inBook).length, 'trail', 'trails'), ' to go')), sheet);
   return { el, enter() { app.stage.setStance(app.d.stance); draw(); }, layout };
 }

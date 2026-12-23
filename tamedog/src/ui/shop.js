@@ -2,13 +2,11 @@
 
 import { h, raw, fill, num } from './dom.js';
 import { ICONS } from './icons.js';
-import { DESIGNS, designById, outline, paint } from '../scene/designs.js';
+import { DESIGNS, designById, boardPicture } from '../scene/designs.js';
 import { SKIES } from '../scene/world.js';
 import { Home } from './home.js';
 
 const icon = (k, px) => raw(ICONS[k].replace('<svg', `<svg width="${px}" height="${px}"`));
-
-function thumb(d) { const c = document.createElement('canvas'); const img = paint(d, 'top', 114); c.width = 114; c.height = img.height; const x = c.getContext('2d'); outline(x, c.width, c.height); x.clip(); x.drawImage(img, 0, 0); return c; }
 
 function skyThumb(s) {
   const c = document.createElement('canvas'); c.width = 156; c.height = 250; const x = c.getContext('2d'); const g = x.createLinearGradient(0, 0, 0, 200); s.sky.forEach((k, i) => g.addColorStop(i / 3, k)); x.fillStyle = g; x.fillRect(0, 0, 156, 250);
@@ -49,12 +47,12 @@ export function Shop(app, tab = 'boards') {
 
   function stock() {
     const list = kind === 'boards' ? DESIGNS : Object.entries(SKIES).map(([id, s]) => ({ id, ...s })); rack.setAttribute('aria-label', kind === 'boards' ? 'Boards' : 'Skies');
-    rack.replaceChildren(...list.map((d) => h(`button${kind === 'skies' ? '.sky' : ''}`, { 'data-id': d.id, 'aria-label': d.name, onclick: () => pick(d.id) }, kind === 'boards' ? thumb(d) : skyThumb(d), h('span.tag'))));
+    rack.replaceChildren(...list.map((d) => h(`button${kind === 'skies' ? '.sky' : ''}`, { 'data-id': d.id, 'aria-label': d.name, onclick: () => pick(d.id) }, kind === 'boards' ? boardPicture(d, 114) : skyThumb(d), h('span.tag'))));
     rack.querySelector(`[data-id="${sel}"]`)?.scrollIntoView({ block: 'nearest', inline: 'center' }); draw();
   }
 
   const tabs = h('div.tabs', { role: 'tablist' }, [['boards', 'Boards'], ['skies', 'Skies']].map(([k, n]) => h('button', { role: 'tab', 'aria-selected': String(k === kind), onclick: () => { app.theme(); app.show(Shop, k); } }, n)));
-  const layout = () => { const { rig, stage } = app; const wide = rig.el.dataset.shape === 'wide'; if (kind === 'skies') { stage.wordAt = wide ? 0.21 : 0.30; stage.setFrame(wide ? { x: rig.w * 0.42, y: 0, w: rig.w * 0.58, h: rig.h * 0.96 } : { x: 0, y: rig.inset[0] + 24, w: rig.w, h: Math.max(160, sheet.offsetTop - rig.inset[0] - 20) }); } else stage.setFrame(wide ? { x: rig.w * 0.42, y: rig.h * 0.06, w: rig.w * 0.56, h: rig.h * 0.86 } : { x: 0, y: rig.inset[0] + 50, w: rig.w, h: Math.max(160, sheet.offsetTop - rig.inset[0] - 56) }); };
+  const layout = () => { const { rig, stage } = app; const wide = rig.el.dataset.shape === 'wide'; if (kind === 'skies') { stage.wordAt = wide ? 0.27 : 0.30; stage.setFrame(wide ? app.beside(sheet) : { x: 0, y: rig.inset[0] + 24, w: rig.w, h: Math.max(160, sheet.offsetTop - rig.inset[0] - 20) }); } else stage.setFrame(wide ? app.beside(sheet, 0.06, 0.86) : { x: 0, y: rig.inset[0] + 50, w: rig.w, h: Math.max(160, sheet.offsetTop - rig.inset[0] - 56) }); };
   const el = h('div.screen', h('div.topbar', h('button.round', { 'aria-label': 'Back', onclick: () => app.show(Home) }, raw(ICONS.back)), tabs, money), sheet);
   return { el, enter() { stock(); if (kind === 'boards') app.stage.rack(); else app.stage.home(); }, leave() { app.theme(); }, layout };
 }

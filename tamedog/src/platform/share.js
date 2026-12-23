@@ -35,7 +35,7 @@ export async function shareLine(app, { run, code }) {
 }
 
 /** Paint the trick as a 4:5 poster and return it as a canvas. */
-export function drawPoster(app, { jump, path, total, name }) {
+export function drawPoster(app, { jump, path, by = app.d.name }) {
   const { stage } = app; const W = 1080; const H = 1350; const m = 34; const sky = SKIES[stage.skyId];
   const keep = { w: stage.w, h: stage.h, frame: { ...stage.frame }, replay: stage.replay, t: stage.t, dpr: stage.dpr };
   // Set the type first; the flight gets what is left.
@@ -60,7 +60,7 @@ export function drawPoster(app, { jump, path, total, name }) {
   // The strip at the foot: sign, points, and who made it.
   x.fillStyle = sky.ink; x.fillRect(m + 46, H - m - 116, W - 2 * m - 92, 5);
   trailSign(x, rating(jump.id), m + 78, H - m - 58, 27, { fill: { green: '#1f8a4c', blue: '#1e5fbf' }[rating(jump.id)] || '#10131c' });
-  x.textBaseline = 'middle'; x.fillStyle = sky.ink; x.font = '700 38px Barlow, sans-serif'; x.textAlign = 'left'; x.fillText(`${num(jump.points || 0)} points${total && name ? `, ${name} ${num(total)}` : ''}`, m + (rating(jump.id) === 'double' ? 152 : 126), H - m - 56);
+  x.textBaseline = 'middle'; x.fillStyle = sky.ink; x.font = '700 38px Barlow, sans-serif'; x.textAlign = 'left'; x.fillText(`${num(jump.points || 0)} points${by ? ` by ${by}` : ''}`, m + (rating(jump.id) === 'double' ? 152 : 126), H - m - 56);
   fitType(x, 'TAMEDOG', W - m - 46 - 118, H - m - 58, 236, 44, { fill: sky.ink });
   return c;
 }
