@@ -11,6 +11,7 @@ import { Shop } from './shop.js';
 import { Pass } from './pass.js';
 import { Settings } from './settings.js';
 import { Challenge } from './challenge.js';
+import { install } from './install.js';
 
 const LINES = [
   ['You throw it. I am not fetching it.', 'still'], ['Catching it is the whole sport.', 'still'], ['Throw it over a bed. I like beds.', 'still'],
@@ -40,18 +41,30 @@ export function Home(app, { hello = false } = {}) {
   const dog = h('button.mascot', { 'aria-label': 'Pet the dog', 'data-hush': true });
   let mood = 'still'; const draw = () => dog.replaceChildren(h('span', raw(dogSVG({ mood, light: app.stage.palette.light })))); draw();
   let bubble = null; let timer = 0; let last = -1; let naps = 0;
-  const say = (text, m) => { clearTimeout(timer); bubble?.remove(); mood = m; draw(); bubble = h('div.bubble', text); el.append(bubble); place(); timer = setTimeout(() => { bubble?.remove(); bubble = null; mood = 'still'; draw(); nap(); }, 3600); };
+  const hush = () => { clearTimeout(timer); bubble?.remove(); bubble = null; mood = 'still'; draw(); nap(); };
+  const say = (text, m, act) => { clearTimeout(timer); bubble?.remove(); mood = m; draw(); bubble = h(act ? 'div.bubble.asks' : 'div.bubble', h('span', text), act && h('button.btn.red.short', { onclick: () => { hush(); act[1](); } }, act[0])); el.append(bubble); place(); timer = setTimeout(hush, act ? 14000 : 3600); };
   const nap = () => { clearTimeout(naps); naps = setTimeout(() => { if (!bubble) { mood = 'asleep'; draw(); } }, 26000); };
   dog.addEventListener('click', () => { let i; do i = Math.floor(Math.random() * LINES.length); while (i === last); last = i; app.sound.play('grip'); app.haptics.play('tick'); say(...LINES[i]); });
+
+  // He asks once early on, and once more when somebody has clearly come to stay.
+  const offer = () => {
+    const n = d.seen.install || 0; if (!app.touch || bubble || app.sheet || n > 1 || d.stats.runs < [0, 3][n] || !['ask', 'safari', 'ios', 'android'].includes(app.install.how)) return;
+    d.seen.install = n + 1; app.store.save(); say('Is there room for a dog on your home screen?', 'stoked', ['Add it', () => install(app)]);
+  };
 
   const el = h('div.screen.home', h('h1.sr', { 'data-focus': true, tabindex: '-1' }, 'Tamedog. Your phone is the snowboard.'), dog, nav);
 
   let spot = null;
   const place = () => { if (!bubble || !spot) return; const w = bubble.offsetWidth; const x = Math.max(12, Math.min(app.rig.w - w - 12, spot.x - 34)); bubble.style.left = `${x}px`; bubble.style.top = `${Math.max(app.rig.inset[0] + 8, spot.y - spot.h - bubble.offsetHeight - 12)}px`; };
+  let asks = 0;
   return {
-    el,
-    enter() { app.stage.home(); nap(); if (hello) timer = setTimeout(() => say('Not bad. That is one. There are seventy more.', 'stoked'), 700); },
-    leave() { clearTimeout(timer); clearTimeout(naps); },
+    el, front: true,
+    enter() {
+      app.stage.home(); nap(); if (hello) timer = setTimeout(() => say('Not bad. That is one. There are seventy more.', 'stoked'), 700);
+      asks = setTimeout(offer, hello ? 4900 : app.install.how === 'android' ? 4000 : 1000); // Chrome on Android may still be about to hand over its question
+    },
+    installable() { if (app.install.how === 'ask' && !hello) offer(); },
+    leave() { clearTimeout(timer); clearTimeout(naps); clearTimeout(asks); },
     layout() {
       const { rig, stage } = app; const wide = rig.el.dataset.shape === 'wide'; const st = rig.inset[0];
       stage.wordAt = wide ? 0.21 : (st * 0.55 + rig.h * 0.118) / (nav.offsetTop - 14);

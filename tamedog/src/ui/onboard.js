@@ -42,7 +42,7 @@ export function Onboard(app, { from = null, step = null } = {}) {
 
     nope(status) {
       const { host } = app; const off = status === 'denied'; const shut = host.motion === 'unavailable';
-      const why = off ? (host.embedded ? 'The game cannot feel a throw without it. Allow motion in the permissions of this page, then try again.' : 'The game cannot feel a throw without it. Close this tab, open the page again and choose Allow. On iPhone it has to be Safari or Chrome, not a page inside another app.')
+      const why = off ? (host.embedded ? 'The game cannot feel a throw without it. Allow motion in the permissions of this page, then try again.' : `The game cannot feel a throw without it. ${app.install.running ? 'Close the app, open it again and choose Allow.' : 'Close this tab, open the page again and choose Allow. On iPhone it has to be Safari or Chrome, not a page inside another app.'}`)
         : shut ? 'This app keeps the motion sensors to itself. Open this page in Safari or Chrome on your phone, and you can throw for real.' : 'This browser is not passing on any movement. If you opened the game inside another app, open it in Safari or Chrome instead.';
       put(title(off ? 'Motion is switched off' : 'No motion sensor here'), h('p', why), h('p', 'You can flick the board on screen in the meantime. Same tricks, same names.'),
         h('div.stack', h('button.btn.red', { onclick: () => { app.store.set({ control: 'flick' }); if (again) app.show(Settings); else steps.stance(); } }, 'Flick for now'),
@@ -86,5 +86,5 @@ export function Onboard(app, { from = null, step = null } = {}) {
   }
 
   const layout = () => { const { rig, stage } = app; const wide = rig.el.dataset.shape === 'wide'; stage.wordAt = wide ? 0.21 : 0.24; stage.setFrame(wide ? app.beside(card) : { x: 0, y: 0, w: rig.w, h: Math.max(190, card.offsetTop + 34) }); };
-  return { el, enter() { app.stage.home(); steps[(canThrow || step !== 'safety') && step ? step : again && canThrow ? 'safety' : 'hello'](); }, leave() { gone = true; }, sample(s) { feel?.(s); }, layout };
+  return { el, front: !again, back() { app.show(Settings); }, enter() { app.stage.home(); steps[(canThrow || step !== 'safety') && step ? step : again && canThrow ? 'safety' : 'hello'](); }, leave() { gone = true; }, sample(s) { feel?.(s); }, layout };
 }

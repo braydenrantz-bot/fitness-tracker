@@ -102,6 +102,12 @@ class Controller {
   after(ms, f) { const id = setTimeout(() => { this.timers.delete(id); if (this.alive) f(); }, ms); this.timers.add(id); return id; }
   #clear() { this.timers.forEach(clearTimeout); this.timers.clear(); }
 
+  /** The back button of the phone or the browser. With the phone in the air anything may brush the edge, so throwing takes two. */
+  back() {
+    if (this.asking) this.asking(); else if (this.control === 'flick') this.#leave();
+    else if (performance.now() - this.wentBack < 2600) this.app.show(Home); else { this.wentBack = performance.now(); this.app.toast('Go back once more to leave.', 'back'); }
+  }
+
   // A thumb finds the ✕ by accident sooner or later, so a run that has begun asks first.
   #leave() {
     const n = this.run?.n || this.game?.log.length; if (this.asking) return; if (!n || this.over) { this.app.show(Home); return; }

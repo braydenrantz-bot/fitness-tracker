@@ -5,7 +5,7 @@
 // whose names start with "tamedog-". Another app on the same address may clear
 // every cache it does not know; then the set is fetched again.
 
-const VERSION = 'a783909ab4'; // written by tools/stamp.mjs, from what is in the files
+const VERSION = 'dedfe6be30'; // written by tools/stamp.mjs, from what is in the files
 const CACHE = `tamedog-${VERSION}`;
 const FILES = [
   'index.html', 'style.css', 'manifest.webmanifest', 'vendor/three.js',
@@ -13,16 +13,18 @@ const FILES = [
   'src/core/flight.js', 'src/core/quat.js', 'src/core/sensors.js', 'src/core/sim.js', 'src/core/tricks.js',
   'src/game/line.js', 'src/game/quests.js', 'src/game/rules.js', 'src/game/snow.js',
   'src/input/flick.js', 'src/input/throw.js',
-  'src/platform/audio.js', 'src/platform/haptics.js', 'src/platform/host.js', 'src/platform/pace.js', 'src/platform/rig.js', 'src/platform/share.js', 'src/platform/store.js',
+  'src/platform/audio.js', 'src/platform/haptics.js', 'src/platform/host.js', 'src/platform/install.js', 'src/platform/pace.js', 'src/platform/rig.js', 'src/platform/share.js', 'src/platform/store.js',
   'src/scene/board.js', 'src/scene/designs.js', 'src/scene/stage.js', 'src/scene/world.js',
-  'src/ui/book.js', 'src/ui/challenge.js', 'src/ui/dog.js', 'src/ui/dom.js', 'src/ui/flickhud.js', 'src/ui/home.js', 'src/ui/icons.js', 'src/ui/onboard.js', 'src/ui/pass.js', 'src/ui/results.js', 'src/ui/settings.js', 'src/ui/shop.js', 'src/ui/snowsetup.js', 'src/ui/type.js',
+  'src/ui/book.js', 'src/ui/challenge.js', 'src/ui/dog.js', 'src/ui/dom.js', 'src/ui/flickhud.js', 'src/ui/home.js', 'src/ui/icons.js', 'src/ui/install.js', 'src/ui/onboard.js', 'src/ui/pass.js', 'src/ui/results.js', 'src/ui/settings.js', 'src/ui/sheet.js', 'src/ui/shop.js', 'src/ui/snowsetup.js', 'src/ui/type.js',
   'assets/art/massif.webp', 'assets/art/forest.webp',
   'assets/fonts/anybody.woff2', 'assets/fonts/barlow-500.woff2', 'assets/fonts/barlow-600.woff2', 'assets/fonts/barlow-700.woff2', 'assets/fonts/black-wide.woff2', 'assets/fonts/black-mid.woff2', 'assets/fonts/black-snug.woff2', 'assets/fonts/black-tight.woff2',
   'assets/icons/icon-192.png',
 ];
 
+// no-cache: ask the server whether each file is still the same. What the page has
+// just loaded is then not sent a second time, and nothing out of date gets in.
 let filling = null;
-const fill = () => (filling ||= caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).finally(() => { filling = null; }));
+const fill = () => (filling ||= caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'no-cache' })))).finally(() => { filling = null; }));
 
 // No hurry here: a page that is still loading must not get half of each version.
 self.addEventListener('install', (e) => e.waitUntil(fill()));

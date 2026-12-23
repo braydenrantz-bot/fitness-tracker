@@ -7,6 +7,7 @@ import { Sound } from './platform/audio.js';
 import { Haptics } from './platform/haptics.js';
 import { codeFrom } from './platform/share.js';
 import { Host } from './platform/host.js';
+import { Install } from './platform/install.js';
 import { MotionSource } from './core/sensors.js';
 import { Stage } from './scene/stage.js';
 import { decodeLine } from './game/line.js';
@@ -22,7 +23,8 @@ function sorry(title, text) { const b = $('boot'); b.replaceChildren(); const t 
 async function boot() {
   const rig = new Rig($('rig'));
   const store = new Store(safeStorage());
-  const host = new Host(window);
+  const host = new Host(window); const install = new Install(window, { embedded: host.embedded });
+  if (install.running) navigator.storage?.persist?.().catch(() => {}); // an app should not lose its scores to a full phone
   store.watch(window);
   // A font that is slow or will not load must not hold the lift.
   const fonts = Promise.race([Promise.allSettled(FONTS.map((f) => document.fonts.load(f, 'TAMEDOG 0123456789'))), new Promise((r) => setTimeout(r, 6000))]);
@@ -34,7 +36,7 @@ async function boot() {
   $('world').addEventListener('webglcontextrestored', () => location.reload());
 
   const motion = new MotionSource(); motion.host = host;
-  const app = new App({ rig, stage, store, sound: new Sound(), haptics: new Haptics(), motion, ui: $('ui'), host });
+  const app = new App({ rig, stage, store, sound: new Sound(), haptics: new Haptics(), motion, ui: $('ui'), install, host });
   app.Play = Play; window.tamedog = app;
 
   const code = codeFrom(location.hash); const rival = code && decodeLine(code); if (rival) app.rival = rival;

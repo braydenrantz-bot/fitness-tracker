@@ -15,11 +15,14 @@ const contrast = (a, b) => { const [x, y] = [light(a), light(b)].sort((m, n) => 
 export const wearOf = (id, d) => (id === 'cracked' ? { wear: d.stats.bails > 100 ? 3 : d.stats.bails > 50 ? 2 : 1 } : {});
 
 export class App {
-  constructor({ rig, stage, store, sound, haptics, motion, ui, host = {} }) {
-    Object.assign(this, { rig, stage, store, sound, haptics, motion, ui, host });
+  constructor({ rig, stage, store, sound, haptics, motion, ui, install, host = {} }) {
+    Object.assign(this, { rig, stage, store, sound, haptics, motion, ui, install, host });
     this.toasts = h('div.toasts', { role: 'status', 'aria-live': 'polite' });
     ui.append(this.toasts);
-    this.screen = null; this.busy = false;
+    this.screen = null; this.busy = false; this.sheet = null;
+    install.onChange = (done) => { if (done) this.toast('Tamedog is on your home screen.', 'check'); this.screen?.installable?.(); };
+    // iPhones have no back button, and there the extra step would only switch on a swipe that gets in the way of flicking.
+    this.trail = !host.embedded && !install.apple; window.addEventListener('popstate', () => this.#wentBack());
     store.on(() => this.sync());
     motion.onSample = (s) => { this.#keepUpright(s); this.screen?.sample?.(s); };
     this.sync(); this.theme();
@@ -67,11 +70,11 @@ export class App {
     this.quietAir = false; this.keepAwake(false);
     if (this.control !== 'throw' || this.motion.status !== 'live') this.rig.setFlip(false);
     this.stage.switched = false; this.stage.hidden = false;
-    this.screen = null;
+    this.screen = null; this.sheet = null;
     const s = make(this, ...args);
     this.screen = s; this.shownAt = performance.now();
     this.ui.insertBefore(s.el, this.toasts);
-    s.enter?.(); this.layout();
+    s.enter?.(); this.rig.layout(); this.markTrail(); // measured afresh: a home-screen app can start before iOS knows its size
     // Send keyboard and screen-reader focus to the new screen, quietly.
     const t = s.el.querySelector('[data-focus]') || s.el; if (t === s.el) t.tabIndex = -1; t.focus({ preventScroll: true });
     return s;
@@ -107,6 +110,29 @@ export class App {
   layout() { this.stage.resize(this.rig.w, this.rig.h); this.screen?.layout?.(); }
 
   toast(text, icon = 'ticket') { const t = h('div.toast', raw(ICONS[icon]), h('span', text)); this.toasts.append(t); setTimeout(() => t.remove(), 3450); while (this.toasts.children.length > 3) this.toasts.firstChild.remove(); }
+
+  // ---- the back button ---------------------------------------------------
+  //
+  // Android has one and so do browsers, and it must not drop anybody out of the
+  // game half way through a run. While something is open that "back" should
+  // close, the history holds one step more for it to use up.
+
+  /** Keep that extra step in line with what is on screen. */
+  markTrail() {
+    if (!this.trail || this.stepping) return; const open = !this.screen?.front || !!this.sheet; const has = !!history.state?.open;
+    if (open && !has) history.pushState({ open: true }, ''); else if (!open && has) { this.stepping = true; history.back(); }
+  }
+
+  #wentBack() {
+    if (!this.trail) return; if (this.stepping) this.stepping = false; else if (!history.state?.open) this.back();
+    this.markTrail();
+  }
+
+  /** Do what the screen's own way out does. */
+  back() {
+    const s = this.screen; if (this.sheet) { this.sheet.close(); return; } if (s?.back) { s.back(); return; }
+    [...(s?.el.querySelectorAll('button') || [])].reverse().find((b) => /^(Back|Not now)\b/.test(b.getAttribute('aria-label') || b.textContent))?.click();
+  }
 
   // ---- the day pass ------------------------------------------------------
 

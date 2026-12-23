@@ -7,7 +7,9 @@ const { chromium, devices } = require('playwright');
 
 const ROOT = path.join(__dirname, '../..'); const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
 const changed = new Map(); // address -> text, to play a new release
-const server = http.createServer((q, r) => { let f = decodeURIComponent(q.url.split('?')[0]).replace(/^\/release\d*\//, (m) => { q.release = m.slice(0, -1); return '/'; }); if (f.endsWith('/')) f += 'index.html'; const p = path.join(ROOT, f); const other = changed.get(q.release + f); if (other !== undefined) { r.writeHead(200, { 'Content-Type': TYPES[path.extname(p)], 'Cache-Control': 'no-store' }); r.end(other); return; } if (!p.startsWith(ROOT) || !fs.existsSync(p)) { r.writeHead(404); r.end(); return; } r.writeHead(200, { 'Content-Type': TYPES[path.extname(p)] || 'application/octet-stream', 'Cache-Control': 'no-store' }); fs.createReadStream(p).pipe(r); });
+// Everything is tested under the rules the real host is told to send.
+const RULES = Object.fromEntries(fs.readFileSync(path.join(ROOT, '_headers'), 'utf8').split(/^\/\*$/m)[1].split(/^\//m)[0].split('\n').map((l) => /^\s+([\w-]+): (.+)$/.exec(l)).filter(Boolean).map((m) => [m[1], m[2]]));
+const server = http.createServer((q, r) => { let f = decodeURIComponent(q.url.split('?')[0]).replace(/^\/release\d*\//, (m) => { q.release = m.slice(0, -1); return '/'; }); if (f.endsWith('/')) f += 'index.html'; const p = path.join(ROOT, f); const other = changed.get(q.release + f); if (other !== undefined) { r.writeHead(200, { ...RULES, 'Content-Type': TYPES[path.extname(p)], 'Cache-Control': 'no-store' }); r.end(other); return; } if (!p.startsWith(ROOT) || !fs.existsSync(p)) { r.writeHead(404); r.end(); return; } r.writeHead(200, { ...RULES, 'Content-Type': TYPES[path.extname(p)] || 'application/octet-stream', 'Cache-Control': 'no-store' }); fs.createReadStream(p).pipe(r); });
 let base; let browser; const tests = []; const test = (name, f) => tests.push({ name, f });
 
 // Runs in the page: a pretend phone lying in a hand, that can be thrown.
@@ -57,13 +59,25 @@ const SPIN = { left: [0, 0, 1], right: [0, 0, -1], back: [0, -1, 0], front: [0, 
 const toss = (p, dir, deg, o) => p.evaluate(([a, d, o]) => window.phone.toss(a, d, o), [SPIN[dir], deg, o || {}]);
 
 // A swipe with the real pointer against a clock we control, landed when it comes round level.
-async function flick(p, from, to, { nth = 0, late = 0, at = [0, 0], ms = 130 } = {}) {
-  await phase(p, 'ready'); const g = await p.evaluate(() => { const c = window.tamedog.screen; window.__t = window.__t || 100; c.input.now = () => window.__t; const m = c.input.middle; return { x: m.x, y: m.y, k: c.input.size, w: window.tamedog.rig.w, h: window.tamedog.rig.h }; });
-  const P = (a, b, i) => [g.x + (a[0] + (b[0] - a[0]) * i) * g.k, g.y - (a[1] + (b[1] - a[1]) * i) * g.k];
-  await p.mouse.move(...P(from, to, 0)); await p.mouse.down(); for (let i = 1; i <= 6; i++) { await p.evaluate((d) => { window.__t += d; }, ms / 6000); await p.mouse.move(...P(from, to, i / 6)); } await p.mouse.up(); await phase(p, 'air');
-  await p.evaluate(async ([n, late]) => { const { levels } = await import('./src/input/flick.js'); const i = window.tamedog.screen.input; const l = levels(i.flight); window.__t = i.t0 + l[Math.min(n, l.length - 1)].t + 0.03 + (late * 180) / Math.abs(i.flight.flip || i.flight.spin); }, [nth, late]);
-  await p.mouse.click(g.w / 2 + at[0] * g.w / 2, g.h / 2 - at[1] * g.h / 2); return poster(p);
+// Swipe the way the game shows for a trick and tap on its mark, with real
+// pointers and a clock held by hand. over: degrees past the mark; spot: tap on
+// the name of a grab; aim: as if the game had asked for this one; ms: how long the swipe takes.
+async function flick(p, id, { over = 0, spot = null, aim = false, ms = null, land = true } = {}) {
+  await phase(p, 'ready');
+  const s = await p.evaluate(async ([id, aim]) => {
+    const { strokeFor } = await import('./src/input/flick.js'); const { parseId } = await import('./src/core/tricks.js'); const c = window.tamedog.screen; const i = c.input; const t = parseId(id); const s = strokeFor(id, i);
+    window.__t = window.__t || 100; i.now = () => window.__t; if (aim) i.aim = t; const at = ([x, y]) => { const q = i.map.at(x, y); return [q.x, q.y]; }; return { a: at(s.from), b: at(s.to), deg: t.spin + 360 * t.flips };
+  }, [id, aim]);
+  const time = ms || (s.deg > 720 ? 40 : s.deg > 360 ? 75 : 130); const at = (k) => s.a.map((v, i) => v + (s.b[i] - v) * k);
+  await p.mouse.move(...at(0)); await p.mouse.down(); for (let i = 1; i <= 6; i++) { await p.evaluate((d) => { window.__t += d; }, time / 6000); await p.mouse.move(...at(i / 6)); } await p.mouse.up(); if (!land) return null; await phase(p, 'air');
+  const tap = await p.evaluate(async ([deg, over, spot]) => {
+    const { levels, grabPoints } = await import('./src/input/flick.js'); const i = window.tamedog.screen.input; const f = i.flight; const l = levels(f).find((x) => x.deg === deg); if (!l) throw new Error(`this swipe never comes to ${deg}: ${levels(f).map((x) => x.deg)}`);
+    window.__t = i.t0 + l.t + 0.03 + over / Math.max(Math.abs(f.flip), Math.abs(f.spin)); return spot ? grabPoints(i.rig, i)[spot] : [i.rig.w / 2, i.rig.h * 0.47];
+  }, [s.deg, over, spot]);
+  await p.mouse.click(...tap); return poster(p);
 }
+const beat = (p, id) => (id ? flick(p, id, { aim: true, ms: 40 }) : flick(p, 'back1', { over: 180 })); // the trick to perfection, or a crash
+const rideOn = async (p) => { await phase(p, 'shown'); await p.waitForTimeout(450); await p.mouse.click(p.viewportSize().width / 2, p.viewportSize().height * 0.42); };
 
 // ------------------------------------------------------------------------
 
@@ -131,13 +145,8 @@ test('the picture follows the phone when it ends up back to front', async () => 
 });
 
 test('swiping with a mouse: flips, spins, corks, grabs and a crash', async () => {
-  const p = await open({ store: READY }); await button(p, /Park Lap/).click();
-  const next = async () => { await p.waitForTimeout(450); await p.mouse.click(300, 300); };
-  assert.equal(await flick(p, [0.25, 0], [-0.25, 0]), 'Backflip'); await next();
-  assert.equal(await flick(p, [0, -0.3], [0, 0.3]), 'Tamedog'); await next();
-  assert.equal(await flick(p, [0.25, 0.52], [-0.25, 0.52], { nth: 1 }), 'Frontside 360'); await next();
-  assert.equal(await flick(p, [-0.25, 0], [0.25, 0], { at: [0.8, -0.3] }), 'Frontflip Indy'); await next();
-  assert.equal(await flick(p, [0.25, 0], [-0.25, 0], { late: 1 }), 'Scorpion', 'half a flip late is upside down'); await next();
+  const p = await open({ store: { ...READY, stats: { landed: 9 } } }); await button(p, /Park Lap/).click();
+  for (const [id, o, name] of [['back1', {}, 'Backflip'], ['tame1', {}, 'Tamedog'], ['spin-fs-360', {}, 'Frontside 360'], ['front1', { spot: 'indy' }, 'Frontflip Indy'], ['cork-bs-720', {}, 'Backside Cork 720'], ['back1', { over: 180 }, 'Scorpion']]) { assert.equal(await flick(p, id, o), name); await rideOn(p); }
   await p.evaluate(() => { const i = window.tamedog.screen.input; i.now = () => performance.now() / 1000; }); await phase(p, 'ready');
   await p.mouse.move(640, 300); await p.mouse.down(); await p.mouse.move(640, 306); await p.mouse.up(); await p.waitForTimeout(100); assert.match(await p.locator('.prompt').innerText(), /harder/i); await p.done();
 });
@@ -148,17 +157,13 @@ test('keyboard only: ride, land and move on', async () => {
   await p.evaluate(async () => { const { levels } = await import('./src/input/flick.js'); const i = window.tamedog.screen.input; window.__t = i.t0 + levels(i.flight)[0].t + 0.03; }); await p.keyboard.press('Space'); assert.equal(await poster(p), 'Backflip'); await p.waitForTimeout(500); await p.keyboard.press('Enter'); await phase(p, 'ready'); await p.done();
 });
 
-test('the lessons: every trick asked for in Free Ride can be done with the swipe shown', async () => {
+test('every trick asked for in Free Ride can be done with the swipe shown', async () => {
   const p = await open({ store: READY }); 
   for (const id of ['back1', 'spin-bs-360', 'front1-bs-180', 'wild1-fs-180', 'cork-fs-540']) {
-    await p.evaluate((id) => window.tamedog.play({ mode: 'free', target: id }), id); await phase(p, 'ready'); const s = await p.evaluate(async (id) => { const { strokeFor } = await import('./src/input/flick.js'); const { trickName, parseId } = await import('./src/core/tricks.js'); const t = parseId(id); return { ...strokeFor(id), name: trickName(id), nth: t.flips ? t.flips - 1 : t.spin / 180 - 1, hard: t.cork }; }, id);
-    assert.ok(await p.locator('.guide .run').count(), 'shows the swipe'); assert.equal(await flick(p, s.from, s.to, { nth: s.nth, ms: s.hard ? 75 : 130 }), s.name); assert.match(await p.locator('.stamp').first().innerText(), /new trick/i);
+    await p.evaluate((id) => window.tamedog.play({ mode: 'free', target: id }), id); await phase(p, 'ready'); const name = await p.evaluate(async (id) => (await import('./src/core/tricks.js')).trickName(id), id);
+    assert.ok(await p.locator('.guide .run').count(), 'shows the swipe'); assert.equal(await flick(p, id), name); assert.match((await p.locator('.stamp').allInnerTexts()).join(), /new trick/i);
   } await p.done();
 });
-
-const beat = async (p, id) => p.evaluate(async (id) => { // hand a perfect landing (or a crash) to the input layer
-  const { idealPath, withRates } = await import('./src/core/sim.js'); const { parseId, classify, gradeLanding } = await import('./src/core/tricks.js'); const c = window.tamedog.screen; const o = { stance: c.stance, switched: c.switched }; let q = withRates(idealPath(parseId(id || 'back1'), o), 0.9); if (!id) q = q.slice(0, Math.round(q.length * 0.6)); const res = classify(q, o); const j = { path: q, res, opts: o, at: performance.now() / 1000, hits: [], dropped: false, ...gradeLanding(res) }; c.input.state = 'landed'; c.input.cur = j; c.input.on.land(j);
-}, id);
 
 test('a whole game of S.N.O.W. against the dog', async () => {
   const p = await open({ store: READY }); await button(p, /S\.N\.O\.W/).click(); await button(p, /Puppy/).click(); const book = ['spin-bs-900', 'back2-bs-540', 'front2-fs-540', 'wild3', 'tame3', 'back3-bs-540', 'back3-fs-540', 'spin-fs-1080', 'spin-bs-1080', 'front3', 'cork-bs-1080', 'cork-fs-1080', 'back2-fs-540', 'front2-bs-540'];
@@ -169,12 +174,12 @@ test('a whole game of S.N.O.W. against the dog', async () => {
 
 test('two riders share a phone and it is always clear whose turn it is', async () => {
   const p = await open({ store: READY }); await button(p, /S\.N\.O\.W/).click(); await button(p, /friend/).click(); await button(p, 'Start').click(); await phase(p, 'ready'); assert.match(await p.locator('.prompt').innerText(), /Rider 1: set a trick/);
-  await beat(p, 'back1'); assert.equal(await poster(p), 'Backflip'); await p.waitForTimeout(450); await p.mouse.click(200, 300); await p.getByText('Pass it to Rider 2').waitFor(); await button(p, 'I am Rider 2').click(); await phase(p, 'ready'); assert.match(await p.locator('.ask').innerText(), /Match it: Backflip/);
-  await beat(p, null); await phase(p, 'shown'); assert.match(await p.locator('.poster').innerText(), /Rider 2 takes an S/); await p.done();
+  assert.equal(await beat(p, 'back1'), 'Backflip'); await rideOn(p); await p.getByText('Pass it to Rider 2').waitFor(); await button(p, 'I am Rider 2').click(); await phase(p, 'ready'); assert.match(await p.locator('.ask').innerText(), /Match it: Backflip/);
+  await beat(p, null); assert.match(await p.locator('.poster').innerText(), /Rider 2 takes an S/); await p.done();
 });
 
 test('Last Chair ends after three bails', async () => {
-  const p = await open({ store: READY }); await button(p, /Last Chair/).click(); for (let i = 0; i < 3; i++) { await phase(p, 'ready'); await beat(p, null); await phase(p, 'shown'); await p.waitForTimeout(450); await p.mouse.click(300, 300); }
+  const p = await open({ store: READY }); await button(p, /Last Chair/).click(); for (let i = 0; i < 3; i++) { await beat(p, null); await rideOn(p); }
   await p.locator('.results').waitFor(); assert.match(await p.locator('.results').innerText(), /Last Chair/); await button(p, 'Ride again').click(); await phase(p, 'ready'); assert.equal(await p.evaluate(() => window.tamedog.screen.run.n), 0); await p.done();
 });
 
@@ -219,7 +224,7 @@ test('starts without its fonts', async () => { const p = await open({ store: REA
 
 test('a new rider who follows a challenge link meets the challenge after the first jump', async () => {
   const a = await open({ store: READY }); const code = await a.evaluate(async () => { const { Run } = await import('./src/game/rules.js'); const { encodeLine } = await import('./src/game/line.js'); const r = new Run('lap', { control: 'flick' }); for (let i = 0; i < 8; i++) r.add({ id: ['back1', 'front1', 'wild1', 'tame1'][i % 4], landing: 'clean', grab: null, switched: false }); return encodeLine(r, 'KIM').toLowerCase(); }); await a.done();
-  const p = await open({ hash: `#line-${code}` }); await button(p, 'Get on the lift').click(); await button(p, /Regular/).click(); await phase(p, 'ready'); await beat(p, 'back1'); await p.getByText('KIM calls you out').waitFor({ timeout: 9000 });
+  const p = await open({ hash: `#line-${code}` }); await button(p, 'Get on the lift').click(); await button(p, /Regular/).click(); for (const id of ['back1', 'back2', 'spin-bs-180']) { await flick(p, id); await rideOn(p); } await p.getByText('KIM calls you out').waitFor({ timeout: 9000 });
   await button(p, 'Ride it').click(); await phase(p, 'ready'); await p.evaluate(() => { const c = window.tamedog.screen; while (!c.run.money) c.run.add({ id: 'air', landing: 'clean' }); }); await beat(p, 'back1'); await p.done();
 });
 
@@ -248,8 +253,8 @@ test('a dropped phone that bounces twice costs exactly one bail', async () => {
 
 for (const reducedMotion of ['no-preference', 'reduce']) test(`the trick name fills the poster and never runs off it (motion: ${reducedMotion})`, async () => {
   const p = await open({ device: 'Pixel 7', store: READY, context: { reducedMotion } }); await button(p, /Park Lap/).click(); await phase(p, 'ready');
-  for (const id of ['back1-bs-540', 'tame1', 'front2-fs-1080']) { await beat(p, id); await phase(p, 'shown'); await p.waitForTimeout(600); const [name, box] = await p.evaluate(() => [document.querySelector('.lockup').textContent, (() => { const b = document.querySelector('.lockup').getBoundingClientRect(); return [...document.querySelectorAll('.lockup .line:not(.ruled) span')].map((s) => { const r = s.getBoundingClientRect(); return [r.left - b.left, r.right - b.right].map(Math.round); }); })()]);
-    assert.ok(box.length && box.flat().every((d) => Math.abs(d) <= 4), `${name}: ${JSON.stringify(box)}`); await p.touchscreen.tap(200, 300); await phase(p, 'ready'); }
+  for (const id of ['back1-bs-540', 'tame1', 'front2-fs-1080']) { await beat(p, id); await p.waitForTimeout(600); const [name, box] = await p.evaluate(() => [document.querySelector('.lockup').textContent, (() => { const b = document.querySelector('.lockup').getBoundingClientRect(); return [...document.querySelectorAll('.lockup .line:not(.ruled) span')].map((s) => { const r = s.getBoundingClientRect(); return [r.left - b.left, r.right - b.right].map(Math.round); }); })()]);
+    assert.ok(box.length && box.flat().every((d) => Math.abs(d) <= 4), `${name}: ${JSON.stringify(box)}`); await rideOn(p); await phase(p, 'ready'); }
   await p.done();
 });
 

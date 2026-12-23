@@ -1,6 +1,7 @@
 // Sending things to people: a challenge link, and the trick as a printed poster.
 
 import { h } from '../ui/dom.js';
+import { sheet } from '../ui/sheet.js';
 import { SKIES } from '../scene/world.js';
 import { fitType, trailSign } from '../scene/designs.js';
 import { nameParts, parseId, rating, GRABS, trickName } from '../core/tricks.js';
@@ -16,15 +17,14 @@ export function linkFor(code, win = window) {
 
 export const codeFrom = (hash) => /^#?line-([0-9a-z]+)$/i.exec(hash || '')?.[1] || null;
 
-async function copy(text) {
+export async function copy(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
 }
 
 /** When nothing else works, show the text so it can be copied by hand. */
 function showText(app, title, text) {
   const box = h('textarea', { readonly: true, rows: 4, 'aria-label': title, style: { width: '100%', marginTop: '12px', padding: '11px', border: '0', borderRadius: '9px', boxShadow: 'inset 0 0 0 2.5px var(--ink)', background: 'transparent', color: 'inherit', font: '500 16px/1.35 Barlow, sans-serif', userSelect: 'text', webkitUserSelect: 'text', resize: 'none' } }); box.value = text;
-  const close = () => { wrap.remove(); }; const wrap = h('div', { style: { position: 'absolute', inset: '0', zIndex: '8' } }, h('div.scrim', { onclick: close }), h('div.card.mid', { role: 'dialog', 'aria-label': title }, h('h2', title), box, h('div.stack', h('button.btn.red', { onclick: close }, 'Done'))));
-  app.screen.el.append(wrap); box.focus(); box.select();
+  const me = sheet(app, title, h('h2', title), box, h('div.stack', h('button.btn.red', { onclick: () => me.close() }, 'Done'))); box.focus(); box.select();
 }
 
 export async function shareLine(app, { run, code }) {
@@ -77,7 +77,7 @@ export async function sharePoster(app, o) {
 }
 
 function showPicture(app, blob) {
-  const url = URL.createObjectURL(blob); const close = () => { wrap.remove(); URL.revokeObjectURL(url); };
-  const wrap = h('div', { style: { position: 'absolute', inset: '0', zIndex: '8' } }, h('div.scrim', { onclick: close }), h('div.card.mid', { role: 'dialog', 'aria-label': 'Your poster' }, h('img', { src: url, alt: 'Your trick as a poster', style: { width: '100%', borderRadius: '6px', display: 'block', webkitTouchCallout: 'default', userSelect: 'auto' } }), h('p', { style: { marginTop: '10px' } }, 'Press and hold the picture to save it.'), h('div.stack', h('button.btn.red', { onclick: close }, 'Done'))));
-  app.screen.el.append(wrap);
+  const url = URL.createObjectURL(blob);
+  const me = sheet(app, 'Your poster', h('img', { src: url, alt: 'Your trick as a poster', style: { width: '100%', borderRadius: '6px', display: 'block', webkitTouchCallout: 'default', userSelect: 'auto' } }), h('p', { style: { marginTop: '10px' } }, 'Press and hold the picture to save it.'), h('div.stack', h('button.btn.red', { onclick: () => me.close() }, 'Done')));
+  me.onclose = () => URL.revokeObjectURL(url);
 }

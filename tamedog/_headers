@@ -1,0 +1,10 @@
+# Read by the host (Netlify). The page only ever loads its own files, so nothing
+# else is let in, and no other site may put it in a frame.
+/*
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' data: blob:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Permissions-Policy: accelerometer=(self), gyroscope=(self), fullscreen=(self), screen-wake-lock=(self), web-share=(self), clipboard-write=(self), magnetometer=(), camera=(), microphone=(), geolocation=(), payment=(), usb=()
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+/manifest.webmanifest
+  Content-Type: application/manifest+json
