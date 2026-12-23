@@ -1,10 +1,10 @@
 // The trickbook, set as a resort's trail report: a lamp lights for every trick
 // you have landed.
 
-import { h, raw, num, plural, calm } from './dom.js';
+import { h, raw, num, plural, calm, repaint } from './dom.js';
 import { ICONS, SIGNS, SIGN_NAMES } from './icons.js';
 import { lockup } from './type.js';
-import { ALL_IDS, BOOK, GRABS, basePoints, howTo, inBook, nameParts, parseId, rating, trickName } from '../core/tricks.js';
+import { ALL_IDS, BOOK, GRABS, basePoints, grabSpots, howTo, inBook, nameParts, parseId, rating, trickName } from '../core/tricks.js';
 import { howToFlick } from '../input/flick.js';
 import { idealPath } from '../core/sim.js';
 import { designById, boardPicture } from '../scene/designs.js';
@@ -12,8 +12,7 @@ import { Home } from './home.js';
 
 // Where to put a finger, drawn on the player's own board.
 function grabMap(app) {
-  const got = new Set(Object.values(app.d.tricks).flatMap((t) => t.grabs || [])); const goofy = app.d.stance === 'goofy'; const x = (toe) => ((toe ? 1 : -1) * (goofy ? -1 : 1) > 0 ? 84 : 16);
-  const spots = { nose: [50, 7], melon: [x(0), 33], mute: [x(1), 33], stale: [x(0), 66], indy: [x(1), 66], tail: [50, 93] };
+  const got = new Set(Object.values(app.d.tricks).flatMap((t) => t.grabs || [])); const spots = Object.fromEntries(Object.entries(grabSpots({ stance: app.d.stance })).map(([id, [x, y]]) => [id, [50 + 34 * x, 50 - 43 * y]]));
   const tag = (id, where) => h(`div.tag.${where}`, h('b', GRABS[id].name), h('span', h(`i.lamp${got.has(id) ? '.on' : ''}`), `×${GRABS[id].mult}`));
   const side = (id) => (spots[id][0] > 50 ? 'r' : 'l'); const more = (id, text) => h('li', h('div.row', h(`i.lamp${got.has(id) ? '.on' : ''}`), h('i'), h(`span${got.has(id) ? '' : '.closed'}`, GRABS[id].name, h('small', text)), h('span.count', `×${GRABS[id].mult}`)));
   return h('section', { 'data-sec': 'grabs' }, h('h3', 'Grabs'), h('p.blurb', app.control === 'throw' ? 'Catch the phone with a finger on one of these spots. It multiplies the trick.' : 'Tap one of these spots to land. It multiplies the trick.'),
@@ -42,7 +41,7 @@ export function cover(app) {
 
 export function Trick(app, first) {
   let id = first; const sheet = h('div.sheet'); const opts = { stance: app.d.stance }; const thr = app.control === 'throw';
-  const step = (n) => { id = ALL_IDS[(ALL_IDS.indexOf(id) + n + ALL_IDS.length) % ALL_IDS.length]; draw(); };
+  const step = (n) => { id = ALL_IDS[(ALL_IDS.indexOf(id) + n + ALL_IDS.length) % ALL_IDS.length]; repaint(sheet, draw); };
   function draw() {
     const t = app.d.tricks[id]; const p = nameParts(id); const inner = sheet.clientWidth ? sheet.clientWidth - 40 : app.rig.w - 40; const w = Math.min(inner, 390);
     const L = lockup([{ text: p.pre, cap: 27 }, { text: p.big, cap: 66 }, { text: p.post, cap: 32 }], w, 5);

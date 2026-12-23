@@ -269,6 +269,16 @@ export function grabFrom(points, { stance = 'regular', switched = false } = {}) 
   return front >= 0 ? 'melon' : 'stale';
 }
 
+/**
+ * The same six spots the other way round, for drawing: x is -1 (left) to 1
+ * (right) and y is 1 (ahead) to -1 (behind) for someone looking the way they
+ * ride. Riding switch puts the toes on the other side, like the other stance.
+ */
+export function grabSpots({ stance = 'regular', switched = false } = {}) {
+  const toe = (stance === 'goofy') !== switched ? -1 : 1;
+  return { nose: [0, 1], tail: [0, -1], mute: [toe, 0.4], indy: [toe, -0.4], melon: [-toe, 0.4], stale: [-toe, -0.4] };
+}
+
 export const LANDINGS = {
   stomped: { name: 'Stomped', mult: 1.2 },
   clean: { name: 'Clean', mult: 1 },

@@ -3,7 +3,7 @@
 
 import { h, raw } from './dom.js';
 import { ICONS } from './icons.js';
-import { Home } from './home.js';
+import { Home, opening } from './home.js';
 import { Settings } from './settings.js';
 
 const FEET = (goofy) => {
@@ -54,12 +54,14 @@ export function Onboard(app, { from = null, step = null } = {}) {
     },
 
     level() {
-      ball = h('i'); const ring = h('div.level', ball); const msg = h('p', { style: { textAlign: 'center' }, role: 'status' }, 'Hold it flat in your hand, screen up.'); still = 0;
+      ball = h('i'); const ring = h('div.level', ball); const msg = h('p', { style: { textAlign: 'center' }, role: 'status' }, 'Hold it flat in your hand, screen up.'); still = 0; let under = 0;
       put(title('Hold it like a tray'), h('p', 'Every throw starts and ends like this, with the top of the phone pointing away from you.'), ring, msg, h('button.btn.quiet', { style: { width: '100%' }, onclick: () => { app.motion.frame.confirmFaceUp(app.motion.lastRaw?.a); steps.first(); } }, 'It is flat already'));
       feel = (s) => {
-        if (!ball || gone) return; const g = Math.hypot(...s.a) || 1; const x = s.a[0] / g; const y = s.a[1] / g; const flat = Math.abs(s.a[2] / g) > 0.965 && Math.abs(g - 9.81) < 1.6; const clampR = (v) => Math.max(-44, Math.min(44, v * 120));
-        ball.style.transform = `translate(${clampR(x)}px,${clampR(-y)}px)`; ring.classList.toggle('ok', flat); still = flat ? still + 1 : 0;
-        if (still > 45) { app.motion.frame.confirmFaceUp(s.a); ball = null; app.haptics.play('clean'); app.sound.play('cowbell'); steps.first(); }
+        if (!ball || gone) return; const g = Math.hypot(...s.a) || 1; const x = s.a[0] / g; const y = s.a[1] / g; const up = s.a[2] / g; const flat = up > 0.965 && Math.abs(g - 9.81) < 1.6; const clampR = (v) => Math.max(-44, Math.min(44, v * 120));
+        ball.style.transform = `translate(${clampR(x)}px,${clampR(-y)}px)`; ring.classList.toggle('ok', flat); still = flat ? still + 1 : 0; under = up < -0.9 ? under + 1 : 0;
+        // Face down, or a phone that counts gravity the other way: only the player can tell.
+        if (under === 60) msg.textContent = 'That reads as face down. If you can see this, tap below.';
+        if (still > 45) { ball = null; app.haptics.play('clean'); app.sound.play('cowbell'); steps.first(); }
       };
     },
 
@@ -67,7 +69,7 @@ export function Onboard(app, { from = null, step = null } = {}) {
       ball = null; feel = null;
       const was = app.d.ready; app.store.set({ ready: true }); app.d.seen.step = null; app.store.save();
       if (again && was) return app.show(Settings);
-      return app.play({ mode: 'free', lesson: { next: () => app.show(Home, { hello: true }) } });
+      return app.play({ mode: 'free', lesson: { next: () => (app.rival ? opening(app) : app.show(Home, { hello: true })) } });
     },
   };
 

@@ -362,7 +362,7 @@ export const DESIGNS = [
       const b = c.createRadialGradient(W * 0.2, H * 0.80, 10, W * 0.2, H * 0.80, 210); b.addColorStop(0, '#000'); b.addColorStop(0.72, '#120a2c'); b.addColorStop(0.86, '#7a3dff'); b.addColorStop(1, 'rgba(122,61,255,0)'); c.fillStyle = b; c.fillRect(0, H * 0.62, W, H * 0.38);
       c.fillStyle = 'rgba(255,255,255,.92)'; c.font = '700 120px Barlow'; c.textAlign = 'center'; c.fillText('9:41', W / 2, H * 0.135); small(c, 'Wednesday, December 23', W / 2, H * 0.152, 32, 'rgba(255,255,255,.8)', { weight: 600 });
       c.fillStyle = 'rgba(255,255,255,.14)'; c.beginPath(); c.roundRect(36, H * 0.44, W - 72, 150, 30); c.fill(); small(c, 'Mom', 66, H * 0.44 + 46, 36, '#fff', { align: 'left' }); small(c, 'why does it keep falling', 66, H * 0.44 + 96, 34, '#e8ebf5', { align: 'left', weight: 500 });
-      const r = rng(25); const hits = [[W * 0.70, H * 0.30], [W * 0.26, H * 0.66], [W * 0.62, H * 0.90]].slice(0, wear > 2 ? 3 : wear > 1 ? 2 : 2);
+      const r = rng(25); const hits = [[W * 0.70, H * 0.30], [W * 0.26, H * 0.66], [W * 0.62, H * 0.90]].slice(0, wear > 2 ? 3 : wear > 1 ? 2 : 1);
       c.lineJoin = 'round';
       for (const [x, y] of hits) {
         const rays = 22; const ends = [];

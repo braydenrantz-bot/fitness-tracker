@@ -1,12 +1,13 @@
 // Plays the real game in a real browser. Throws are simulated with rigid-body
 // physics and fed in as devicemotion events; swipes and taps are real pointers.
-// Needs Playwright with Chromium. Run: node tests/browser/play.cjs [name filter]
+// Needs Playwright with Chromium. Run: node tests/browser/play.cjs [part of a name, or a pattern]
 
 const http = require('http'); const fs = require('fs'); const path = require('path'); const assert = require('assert/strict');
 const { chromium, devices } = require('playwright');
 
 const ROOT = path.join(__dirname, '../..'); const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
-const server = http.createServer((q, r) => { let f = decodeURIComponent(q.url.split('?')[0]); if (f.endsWith('/')) f += 'index.html'; const p = path.join(ROOT, f); if (!p.startsWith(ROOT) || !fs.existsSync(p)) { r.writeHead(404); r.end(); return; } r.writeHead(200, { 'Content-Type': TYPES[path.extname(p)] || 'application/octet-stream', 'Cache-Control': 'no-store' }); fs.createReadStream(p).pipe(r); });
+const changed = new Map(); // address -> text, to play a new release
+const server = http.createServer((q, r) => { let f = decodeURIComponent(q.url.split('?')[0]).replace(/^\/release\d*\//, (m) => { q.release = m.slice(0, -1); return '/'; }); if (f.endsWith('/')) f += 'index.html'; const p = path.join(ROOT, f); const other = changed.get(q.release + f); if (other !== undefined) { r.writeHead(200, { 'Content-Type': TYPES[path.extname(p)], 'Cache-Control': 'no-store' }); r.end(other); return; } if (!p.startsWith(ROOT) || !fs.existsSync(p)) { r.writeHead(404); r.end(); return; } r.writeHead(200, { 'Content-Type': TYPES[path.extname(p)] || 'application/octet-stream', 'Cache-Control': 'no-store' }); fs.createReadStream(p).pipe(r); });
 let base; let browser; const tests = []; const test = (name, f) => tests.push({ name, f });
 
 // Runs in the page: a pretend phone lying in a hand, that can be thrown.
@@ -14,8 +15,9 @@ function pretendPhone({ sign, permission }) {
   const DEG = 180 / Math.PI; let clock = 1; let timer = 0;
   window.__asked = 0; if (permission) { window.DeviceMotionEvent = window.DeviceMotionEvent || class {}; window.DeviceMotionEvent.requestPermission = async () => { window.__asked++; return permission; }; }
   const send = (t, a, w) => { const e = new Event('devicemotion'); Object.defineProperties(e, { timeStamp: { value: t * 1000 }, accelerationIncludingGravity: { value: { x: a[0] * sign, y: a[1] * sign, z: a[2] * sign } }, rotationRate: { value: { alpha: w[0] * DEG, beta: w[1] * DEG, gamma: w[2] * DEG } }, interval: { value: 16 } }); window.dispatchEvent(e); };
-  let lean = 0.2; const still = () => { clock += 1 / 60; send(clock, [0.05 * Math.sin(clock * 9), lean, Math.sqrt(96 - lean * lean)], [0.02 * Math.sin(clock * 11), 0.01, 0.02 * Math.cos(clock * 7)]); };
+  let lean = 0.2; let face = 1; const still = () => { clock += 1 / 60; send(clock, [0.05 * Math.sin(clock * 9), lean, face * Math.sqrt(96 - lean * lean)], [0.02 * Math.sin(clock * 11), 0.01, 0.02 * Math.cos(clock * 7)]); };
   window.phone = {
+    face(v) { face = v; }, // -1 lies it on its screen
     lean(v) { lean = v; }, // m/s² of gravity along the long side: + when the top edge is raised
     turn(axis, rad, time = 0.6) { this.off(); const n = Math.round(time * 60); for (let i = 0; i < n; i++) { clock += 1 / 60; const w = (rad / time) * (1 - Math.cos((2 * Math.PI * (i + 0.5)) / n)); send(clock, [0, 0.2, 9.8], axis.map((v) => v * w)); } this.on(); },
     on() { clearInterval(timer); timer = setInterval(still, 16); }, off() { clearInterval(timer); },
@@ -23,12 +25,13 @@ function pretendPhone({ sign, permission }) {
       this.off(); const { simulateThrow } = await import('./src/core/sim.js'); const air = o.air ?? 0.45; const rate = (deg / DEG) / (air + 0.055 + 0.0465);
       const s = simulateThrow({ w0: axis.map((v) => v * rate), air, seed: 3, ...o }); const t0 = clock + 0.02; let n = 0;
       for (const x of s.samples) { if (o.during && !n && x.t > s.release + 0.1) { n = 1; await o.during(); } send(t0 + x.t, x.a, x.w); clock = t0 + x.t; }
+      if (o.again) for (let i = 0; i < 54; i++) { clock += 1 / 60; const up = i < 14; send(clock, up ? [0.1, 0.1, 0.2] : [0.1, 0.2, i < 17 ? 40 : 9.8], up ? [3, 1, 2] : [0.1, 0, 0]); }
       this.on();
     },
   };
 }
 
-async function open({ device, viewport, store, hash = '', permission = null, motion = false, draw = false, context = {}, init } = {}) {
+async function open({ device, viewport, store, hash = '', permission = null, motion = false, draw = false, context = {}, init, at = '', route } = {}) {
   const c = await browser.newContext({ ...(device ? devices[device] : { viewport: viewport || { width: 1280, height: 720 } }), ...context, deviceScaleFactor: 1 });
   if (motion && !permission) await c.grantPermissions(['accelerometer', 'gyroscope']);
   const p = await c.newPage(); p.errors = [];
@@ -39,7 +42,8 @@ async function open({ device, viewport, store, hash = '', permission = null, mot
   if (store) await p.addInitScript((d) => { try { if (!sessionStorage.seeded) { sessionStorage.seeded = 1; localStorage.setItem('tamedog.v1', JSON.stringify(d)); } } catch { /* storage may be off in this test */ } }, store);
   if (init) await p.addInitScript(init);
   if (motion) await p.addInitScript(() => window.phone.on());
-  await p.goto(`${base}/index.html${hash}`); await p.waitForFunction(() => window.tamedog?.screen && document.getElementById('boot').hidden, null, { timeout: 45000 });
+  if (route) await p.route(...route);
+  await p.goto(`${base}${at}/index.html${hash}`); await p.waitForFunction(() => window.tamedog?.screen && document.getElementById('boot').hidden, null, { timeout: 45000 });
   p.done = async () => { assert.deepEqual(p.errors, [], 'no errors in the console'); await c.close(); };
   return p;
 }
@@ -190,8 +194,50 @@ test('works with storage switched off', async () => {
   const p = await open({ init: () => { Object.defineProperty(window, 'localStorage', { get() { throw new Error('denied'); } }); } }); await button(p, 'Get on the lift').click(); await button(p, /Regular/).click(); await phase(p, 'ready'); await p.done();
 });
 
-test('plays with the network off after one visit', async () => {
-  const p = await open({ store: READY }); await p.evaluate(async () => { await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; }); await p.waitForFunction(() => navigator.serviceWorker.controller); await p.context().setOffline(true); await p.reload(); await p.waitForFunction(() => window.tamedog?.screen && document.getElementById('boot').hidden); await button(p, /Park Lap/).click(); await phase(p, 'ready'); p.errors = p.errors.filter((e) => !/ERR_INTERNET_DISCONNECTED|Failed to fetch/.test(e)); await p.done();
+const offlineReady = (p) => p.evaluate(async () => { const { offline } = await import('./src/main.js'); await offline(); await navigator.serviceWorker.ready; if (!navigator.serviceWorker.controller) await new Promise((r) => navigator.serviceWorker.addEventListener('controllerchange', r, { once: true })); });
+// waitForFunction does not wait for a promise, so ask again and again from here.
+const until = async (p, f, arg, what) => { for (const end = Date.now() + 12000; Date.now() < end;) { if (await p.evaluate(f, arg)) return; await p.waitForTimeout(100); } assert.fail(`never happened: ${what}`); };
+const restart = async (p, { offline = false } = {}) => { await p.context().setOffline(offline); await p.reload(); await p.waitForFunction(() => window.tamedog?.screen && document.getElementById('boot').hidden); p.errors = p.errors.filter((e) => !/ERR_INTERNET_DISCONNECTED|Failed to fetch/.test(e)); };
+
+test('plays with the network off after one visit, whatever else was opened', async () => {
+  const p = await open({ store: READY, at: '/release1' }); await offlineReady(p);
+  const q = await p.context().newPage(); await q.goto(`${base}/release1/assets/icons/social.jpg`); await q.goto(`${base}/release1/README.md`).catch(() => {}); await q.close();
+  await restart(p, { offline: true }); await button(p, /Park Lap/).click(); await phase(p, 'ready'); await p.done();
+});
+
+test('a new release arrives whole, and a wiped copy is fetched again', async () => {
+  const p = await open({ store: READY, at: '/release2' }); await offlineReady(p); const word = () => p.evaluate(async () => (await import('./src/core/tricks.js')).NEWS || 'old'); const kept = () => p.evaluate(async () => { const out = {}; for (const k of (await caches.keys()).filter((x) => x.startsWith('tamedog-'))) out[k] = (await (await caches.open(k)).keys()).length; return out; });
+  const [name, count] = Object.entries(await kept())[0]; assert.equal(await word(), 'old');
+  // The new page needs something only the new module has: any mixture would not start.
+  changed.set('/release2/src/core/tricks.js', `${fs.readFileSync(path.join(ROOT, 'src/core/tricks.js'), 'utf8')}\nexport const NEWS = 'new';`); changed.set('/release2/src/app.js', fs.readFileSync(path.join(ROOT, 'src/app.js'), 'utf8').replace(/^import /m, "import { NEWS } from './core/tricks.js';\nif (NEWS !== 'new') throw new Error('mixed');\nimport ")); changed.set('/release2/sw.js', fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8').replace(/VERSION = '[^']*'/, "VERSION = 'next'"));
+  await restart(p); assert.equal(await word(), 'old', 'this start still has the old set, all of it'); await offlineReady(p); await until(p, async () => (await caches.keys()).join() === 'tamedog-next', null, 'the new set is in');
+  await restart(p, { offline: true }); assert.equal(await word(), 'new'); assert.deepEqual(await kept(), { 'tamedog-next': count }); assert.notEqual(name, 'tamedog-next');
+  await p.context().setOffline(false); await p.evaluate(() => caches.delete('tamedog-next')); await restart(p); await until(p, async (n) => (await caches.has('tamedog-next')) && (await (await caches.open('tamedog-next')).keys()).length === n, count, 'the wiped copy is back'); await restart(p, { offline: true }); await p.done();
+});
+
+test('starts without its fonts', async () => { const p = await open({ store: READY, route: ['**/*.woff2', (r) => r.abort()] }); await button(p, /Park Lap/).click(); await phase(p, 'ready'); p.errors = p.errors.filter((e) => !/ERR_FAILED/.test(e)); await p.done(); });
+
+test('a new rider who follows a challenge link meets the challenge after the first jump', async () => {
+  const a = await open({ store: READY }); const code = await a.evaluate(async () => { const { Run } = await import('./src/game/rules.js'); const { encodeLine } = await import('./src/game/line.js'); const r = new Run('lap', { control: 'flick' }); for (let i = 0; i < 8; i++) r.add({ id: ['back1', 'front1', 'wild1', 'tame1'][i % 4], landing: 'clean', grab: null, switched: false }); return encodeLine(r, 'KIM').toLowerCase(); }); await a.done();
+  const p = await open({ hash: `#line-${code}` }); await button(p, 'Get on the lift').click(); await button(p, /Regular/).click(); await phase(p, 'ready'); await beat(p, 'back1'); await p.getByText('KIM calls you out').waitFor({ timeout: 9000 });
+  await button(p, 'Ride it').click(); await phase(p, 'ready'); await p.evaluate(() => { const c = window.tamedog.screen; while (!c.run.money) c.run.add({ id: 'air', landing: 'clean' }); }); await beat(p, 'back1'); await p.done();
+});
+
+test('lying the phone face down does not pass the level check or spoil the sensors', async () => {
+  const p = await open({ device: 'iPhone 13', motion: true, permission: 'granted' }); await p.evaluate(() => window.phone.face(-1));
+  await button(p, 'Throw my phone').click(); await button(p, /something soft/).click(); await button(p, /Regular/).click(); await p.getByText('Hold it like a tray').waitFor(); await p.getByText('reads as face down').waitFor(); assert.ok(await p.getByText('Hold it like a tray').isVisible());
+  await p.evaluate(() => window.phone.face(1)); await p.waitForFunction(() => window.tamedog.screen.mode === 'free', null, { timeout: 8000 }); await phase(p, 'ready'); await toss(p, 'left', 360); assert.equal(await poster(p), 'Frontside 360'); await p.done();
+});
+
+test('a dropped phone that bounces twice costs exactly one bail', async () => {
+  const p = await open({ device: 'Pixel 7', motion: true, store: THROWER }); await p.waitForFunction(() => window.tamedog.motion.status === 'live'); await button(p, /Last Chair/).click(); await phase(p, 'ready');
+  await toss(p, 'left', 360, { drop: true, after: 0.45, again: true }); assert.equal(await poster(p), 'Yard sale'); assert.deepEqual(await p.evaluate(() => { const r = window.tamedog.screen.run; return [r.n, r.strikes]; }), [1, 1]);
+  await toss(p, 'left', 360); await p.waitForFunction(() => window.tamedog.screen.run.n === 2, null, { timeout: 9000 }); assert.equal(await p.evaluate(() => window.tamedog.screen.run.strikes), 1); await p.done();
+});
+
+test('paging through the trickbook keeps the keyboard on the button', async () => {
+  const p = await open({ store: READY }); await button(p, /Trickbook/).click(); await p.locator('[data-id="back1"]').click(); await button(p, 'Next trick').focus(); const name = () => p.getByRole('heading', { level: 2 }).first().getAttribute('aria-label'); const seen = new Set([await name()]);
+  for (let i = 0; i < 3; i++) { await p.keyboard.press('Enter'); await p.waitForTimeout(60); seen.add(await name()); } assert.equal(seen.size, 4, [...seen].join()); await p.done();
 });
 
 test('settings do what they say, and starting over needs two taps', async () => {
@@ -208,7 +254,7 @@ for (const [who, o] of [['a phone', { device: 'Pixel 7' }], ['a desktop', {}]]) 
 (async () => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r)); base = `http://127.0.0.1:${server.address().port}`;
   browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-  const only = process.argv[2]; const list = tests.filter((t) => !only || t.name.includes(only)); let failed = 0; let i = 0;
+  const only = new RegExp(process.argv[2] || '', 'i'); const list = tests.filter((t) => only.test(t.name)); if (!list.length) { console.log('No test has a name like that.'); process.exit(1); } let failed = 0; let i = 0;
   await Promise.all(Array.from({ length: 5 }, async () => { while (i < list.length) { const t = list[i++]; const t0 = Date.now(); try { await t.f(); console.log(`ok      ${t.name} (${((Date.now() - t0) / 1000).toFixed(1)} s)`); } catch (e) { failed++; console.log(`NOT OK  ${t.name}\n        ${String(e.message).split('\n').slice(0, 9).join('\n        ')}\n        ${(e.stack || '').split('\n').find((l) => /play\.cjs/.test(l)) || ''}`); } } }));
   await browser.close(); server.close(); console.log(`\n${list.length - failed} of ${list.length} passed`); process.exitCode = failed ? 1 : 0;
 })();

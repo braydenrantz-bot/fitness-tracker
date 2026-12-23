@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { flightAt, heightAt, howToFlick, levels, makeFlight, pathOf, readSwipe, strokeFor } from '../src/input/flick.js';
-import { classify, gradeLanding, grabFrom, parseId, trickName, ALL_IDS } from '../src/core/tricks.js';
+import { FlickInput, flightAt, heightAt, howToFlick, levels, makeFlight, pathOf, readSwipe, strokeFor } from '../src/input/flick.js';
+import { ThrowInput } from '../src/input/throw.js';
+import { classify, gradeLanding, grabFrom, grabSpots, parseId, trickName, ALL_IDS } from '../src/core/tricks.js';
 import { Store } from '../src/platform/store.js';
+import { simulateThrow } from '../src/core/sim.js';
 
 const stroke = (x0, y0, x1, y1, ms = 120) => Array.from({ length: 9 }, (_, i) => ({ x: x0 + ((x1 - x0) * i) / 8, y: y0 + ((y1 - y0) * i) / 8, t: (ms / 1000) * (i / 8) }));
 const land = (f, i = 0, opts) => classify(pathOf(f, levels(f)[i].t), opts);
@@ -114,4 +116,42 @@ test('the words for a swipe match the drawing', () => {
   assert.match(howToFlick('spin-fs-360'), /^Swipe left across the top.*360/);
   assert.match(howToFlick('spin-fs-360', { stance: 'goofy' }), /^Swipe right/);
   for (const id of ALL_IDS) assert.ok(howToFlick(id).length < 110, id);
+});
+
+const win = { handlers: {}, addEventListener(n, f) { (this.handlers[n] ||= new Set()).add(f); }, removeEventListener(n, f) { this.handlers[n]?.delete(f); }, fire(n, e) { this.handlers[n]?.forEach((f) => f(e)); } };
+globalThis.window ||= win; const rig = { el: win, w: 390, h: 844, glass: (e) => e, local: (e) => e };
+const key = (k, type = 'keydown') => win.fire(type, { type, key: k, preventDefault() {}, repeat: false });
+
+test('the grab written on a spot is the grab you get there, riding either way', () => {
+  for (const stance of ['regular', 'goofy']) for (const switched of [false, true]) for (const [id, [x, y]] of Object.entries(grabSpots({ stance, switched }))) {
+    const opts = { stance, switched }; const flick = new FlickInput({ rig, surface: win, on: {}, now: () => 0 }); flick.arm({ ...opts, grabs: true });
+    assert.equal(flick.settle({ opts, hits: [{ x: x * 0.85, y: y * 0.9, t0: 0, t1: 0.1 }] }).grab, id, `flicking ${stance} ${switched ? 'switch' : ''} ${id}`);
+    flick.close();
+    // A thrown phone really has been turned round, so its own left and right swap.
+    const d = switched ? -1 : 1; assert.equal(grabFrom([{ x: d * x * 0.85, y: d * y * 0.9 }], opts), id, `throwing ${stance} ${switched ? 'switch' : ''} ${id}`);
+  }
+});
+
+test('a Straight Air can be done from the keyboard when it is asked for, and only then', () => {
+  for (const k of [' ', 'ArrowUp', 'a']) {
+    let t = 10; let landed = null; const flick = new FlickInput({ rig, surface: win, on: { land: (j) => { landed = j; } }, now: () => t }); flick.arm({ stance: 'regular', switched: false, grabs: true, aim: parseId('air') });
+    key(k); assert.equal(flick.state, 'air', `${JSON.stringify(k)} pops`); t += 0.9; key(' '); assert.equal(landed.res.id, 'air'); flick.close();
+  }
+  const flick = new FlickInput({ rig, surface: win, on: {}, now: () => 0 }); flick.arm({ stance: 'regular', switched: false, grabs: true, aim: null }); key(' '); assert.equal(flick.state, 'ready', 'space alone does not waste a jump'); flick.close();
+});
+
+test('a second bounce while the throw is being scored is not a new throw', () => {
+  const listening = () => win.handlers.pointerdown?.size || 0; const before = listening(); const seen = []; const thrown = new ThrowInput({ rig, on: { launch: () => seen.push('launch'), land: () => { seen.push('land'); thrown.disarm(); }, hand: () => seen.push('hand') } }); thrown.arm({ stance: 'regular', switched: false });
+  const sim = simulateThrow({ w0: [0, 0, 12], air: 0.45, seed: 3, drop: true, after: 0.45 }); sim.samples.forEach((s) => thrown.feed(s)); let t = sim.samples.at(-1).t;
+  for (let i = 0; i < 14; i++) thrown.feed({ t: t += 1 / 60, a: [0.1, 0.1, 0.2], w: [3, 1, 2] }); // off the floor again
+  for (let i = 0; i < 40; i++) thrown.feed({ t: t += 1 / 60, a: [0.1, 0.2, i < 3 ? 40 : 9.8], w: [0.1, 0.1, 0] });
+  assert.deepEqual(seen, ['launch', 'land']); assert.equal(thrown.settle(thrown.cur).bail, 'yardsale'); thrown.close(); assert.equal(listening(), before, 'lets go of the page');
+});
+
+test('two open tabs do not wipe each other', () => {
+  const disk = new Map(); const tabs = [0, 1].map(() => { const w = { on: null, addEventListener(n, f) { this.on = f; } }; return { w, storage: null }; });
+  tabs.forEach((me, i) => { me.storage = { getItem: (k) => disk.get(k) ?? null, setItem: (k, v) => { disk.set(k, v); tabs[1 - i].w.on?.({ key: k, newValue: v }); } }; });
+  const [a, b] = tabs.map((x) => { const s = new Store(x.storage); s.watch(x.w); return s; });
+  b.earn(500); b.log({ id: 'back1', landing: 'stomped' }); b.best('flick', 'lap', 4000); a.set({ sound: false });
+  for (const s of [a, b, new Store(tabs[0].storage)]) assert.deepEqual([s.data.flakes, s.data.tricks.back1.n, s.data.best.flick.lap, s.data.sound], [500, 1, 4000, false]);
 });

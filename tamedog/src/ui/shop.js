@@ -1,6 +1,6 @@
 // The shop: boards and skies, paid for with flakes. Nothing costs real money.
 
-import { h, raw, fill, num } from './dom.js';
+import { h, raw, fill, num, repaint } from './dom.js';
 import { ICONS } from './icons.js';
 import { DESIGNS, designById, boardPicture } from '../scene/designs.js';
 import { SKIES } from '../scene/world.js';
@@ -32,7 +32,7 @@ export function Shop(app, tab = 'boards') {
       if (app.d.flakes < it.price) { app.sound.play('nope'); return; }
       app.d.flakes -= it.price; app.d[kind].push(sel); app.sound.play('buy'); app.haptics.play('win');
     }
-    app.store.set({ [slot]: sel }); app.theme(); draw();
+    app.store.set({ [slot]: sel }); app.theme(); repaint(sheet, draw);
   }
 
   function draw() {

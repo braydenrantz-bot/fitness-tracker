@@ -4,13 +4,15 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { version } from '../tools/stamp.mjs';
+import { LANDINGS } from '../src/core/tricks.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..'); const read = (f) => readFileSync(join(root, f), 'utf8');
 const walk = (d) => readdirSync(join(root, d)).flatMap((f) => { const p = `${d}/${f}`; return statSync(join(root, p)).isDirectory() ? walk(p) : [p]; });
 const listed = [...read('sw.js').match(/const FILES = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
 
 test('every module and asset is kept for offline play, and nothing missing is listed', () => {
-  for (const f of listed) assert.ok(f === './' || existsSync(join(root, f)), `${f} is listed but does not exist`);
+  for (const f of listed) assert.ok(existsSync(join(root, f)), `${f} is listed but does not exist`);
   for (const f of [...walk('src'), ...walk('assets/art'), ...walk('assets/fonts').filter((x) => x.endsWith('.woff2'))]) assert.ok(listed.includes(f), `${f} is not in the offline list`);
 });
 
@@ -25,4 +27,13 @@ test('every import points at a real file and a real export', () => {
 test('the page and the manifest only name files that exist', () => {
   for (const [, f] of read('index.html').matchAll(/(?:href|src|content)="((?:assets|src|vendor|style|manifest)[^"]*)"/g)) assert.ok(existsSync(join(root, f)), f);
   for (const i of JSON.parse(read('manifest.webmanifest')).icons) assert.ok(existsSync(join(root, i.src)), i.src);
+});
+
+test('the offline worker carries the version of these files', () => { const { now, want } = version(); assert.equal(now, want, 'run: node tools/stamp.mjs'); });
+
+test('every sound and every buzz the game asks for exists', () => {
+  const calls = (what) => walk('src').flatMap((f) => { const src = read(f); const out = []; for (let i = src.indexOf(`${what}.play(`); i >= 0; i = src.indexOf(`${what}.play(`, i + 1)) { let k = i + what.length + 6; let depth = 1; const from = k; while (depth) { const c = src[k++]; if (c === '(') depth++; if (c === ')') depth--; } const arg = src.slice(from, k - 1); out.push(...[...arg.replace(/[=!]== '\w+'|contains\('\w+'\)/g, '').matchAll(/'(\w+)'/g)].map((m) => [m[1], f])); if (/landing/.test(arg)) out.push(...Object.keys(LANDINGS).map((l) => [l, f])); } return out; });
+  const sounds = [...read('src/platform/audio.js').matchAll(/case '(\w+)':/g)].map((m) => m[1]); const buzzes = [...read('src/platform/haptics.js').match(/PATTERNS = \{([^}]*)\}/)[1].matchAll(/(\w+):/g)].map((m) => m[1]);
+  const asked = calls('sound'); assert.ok(asked.length > 25, `only found ${asked.length}`); for (const [n, f] of asked) assert.ok(sounds.includes(n), `${f} plays "${n}", which is silent`);
+  for (const [n, f] of calls('haptics')) assert.ok(buzzes.includes(n), `${f} buzzes "${n}", which is not a pattern`);
 });

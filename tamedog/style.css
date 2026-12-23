@@ -249,7 +249,7 @@ svg{display:block}
 .toasts{position:absolute;left:0;right:0;top:calc(64px + var(--st,0px));display:grid;justify-items:center;gap:8px;pointer-events:none;z-index:9}
 .toast{display:flex;align-items:center;gap:11px;padding:11px 17px;border-radius:11px;background:var(--ink);color:var(--paper);font-weight:600;font-size:16px;line-height:1.25;max-width:min(400px,calc(100% - 32px));animation:toast 3.4s both}.toast svg{width:22px;height:22px;flex:none;color:var(--sun)}
 @keyframes toast{0%{opacity:0;transform:translateY(-18px)}7%,90%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-10px)}}
-.boot{position:absolute;inset:0;display:grid;place-items:center;align-content:center;gap:20px;background:#0d3fa6;color:#fffdf6;font-weight:600;transition:opacity .35s;z-index:20}.boot svg{width:118px}.boot.out{opacity:0;pointer-events:none}
+.boot{position:absolute;inset:0;display:grid;place-items:center;align-content:center;gap:20px;background:#0d3fa6;color:#fffdf6;font-weight:600;transition:opacity .35s;z-index:20}.boot svg{width:118px}.boot.out{opacity:0;pointer-events:none}.boot[hidden]{display:none}
 
 /* ---- short phones and wide screens ---- */
 [data-short=yes] .sign{min-height:50px;padding-block:5px}[data-short=yes] .tool{min-height:54px}[data-short=yes] .tools{margin-top:9px}[data-short=yes] .post{gap:5px}[data-short=yes] .rules{gap:9px}[data-short=yes] .big{font-size:50px}

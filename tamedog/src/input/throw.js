@@ -9,7 +9,7 @@ export class ThrowInput {
     this.kind = 'throw'; this.rig = rig; this.on = on;
     this.armed = false; this.touches = new Map(); this.cur = null;
     this.detector = new FlightDetector({
-      launch: () => { if (!this.armed) return; this.launchedAt = performance.now(); this.touches.clear(); this.cur = null; this.on.launch?.(); },
+      launch: () => { this.flying = this.armed; if (!this.armed) return; this.launchedAt = performance.now(); this.touches.clear(); this.cur = null; this.on.launch?.(); },
       catch: (r) => this.#caught(r),
       drop: () => { if (this.cur) this.cur.dropped = true; },
       noair: (i) => { if (this.armed && i.state === 'caught') this.on.hand?.(i); },
@@ -31,7 +31,8 @@ export class ThrowInput {
   close() { this.disarm(); this.untrack.forEach((f) => f()); }
 
   #caught(r) {
-    if (!this.armed) return;
+    if (!this.armed || !this.flying) return;
+    this.flying = false;
     const opts = { stance: this.stance, switched: this.switched };
     const res = classify(r.path, opts);
     this.cur = { path: r.path, res, opts, at: performance.now(), dropped: false, ...gradeLanding(res) };

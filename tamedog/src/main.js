@@ -25,13 +25,14 @@ async function boot() {
   const rig = new Rig($('rig'));
   const store = new Store(safeStorage());
   const host = await claudeHost();
-  // A font that will not load must not hold the lift.
-  const fonts = Promise.race([Promise.all(FONTS.map((f) => document.fonts.load(f, 'TAMEDOG 0123456789'))), new Promise((r) => setTimeout(r, 6000))]);
+  store.watch(window);
+  // A font that is slow or will not load must not hold the lift.
+  const fonts = Promise.race([Promise.allSettled(FONTS.map((f) => document.fonts.load(f, 'TAMEDOG 0123456789'))), new Promise((r) => setTimeout(r, 6000))]);
   const d = store.data; let stage;
   try { stage = await Stage.create($('world'), { ready: fonts, low: isPhone() && (navigator.deviceMemory || 8) <= 3, sky: d.sky, board: d.board, stance: d.stance, ...wearOf(d.board, d) }); } catch (e) {
     console.error(e); sorry('The lift is not running', 'This browser could not start 3D graphics. Try a current version of Safari or Chrome.'); return;
   }
-  $('world').addEventListener('webglcontextlost', (e) => { e.preventDefault(); sorry('Lost the light', 'The graphics chip dropped out.'); $('boot').classList.remove('out'); });
+  $('world').addEventListener('webglcontextlost', (e) => { e.preventDefault(); sorry('Lost the light', 'The graphics chip dropped out.'); $('boot').hidden = false; $('boot').classList.remove('out'); });
   $('world').addEventListener('webglcontextrestored', () => location.reload());
 
   const motion = new MotionSource(); motion.host = host.motion || null;
@@ -39,7 +40,7 @@ async function boot() {
   app.Play = Play; window.tamedog = app;
 
   const code = codeFrom(location.hash); const rival = code && decodeLine(code); if (rival) app.rival = rival;
-  window.addEventListener('hashchange', () => { const c = codeFrom(location.hash); const r = c && decodeLine(c); if (r && d.ready) { app.rival = r; opening(app); } });
+  window.addEventListener('hashchange', () => { const c = codeFrom(location.hash); const r = c && decodeLine(c); if (!r) return; app.rival = r; if (d.ready) opening(app); }); // a new rider meets it after the first jump
 
   if (d.ready) opening(app); else app.show(Onboard, d.seen.step ? { step: d.seen.step } : {});
   app.start();
@@ -49,7 +50,18 @@ async function boot() {
     if (d.control === 'throw' && d.ready) motion.start({ quiet: true });
   }));
 
-  if ('serviceWorker' in navigator && location.protocol === 'https:' && !host.embedded) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol === 'https:' && !host.embedded) offline();
+}
+
+// Keep a copy for playing offline. By now this page has loaded everything it
+// needs, so a newer version may take over: it is used from the next start.
+export async function offline() {
+  const sw = navigator.serviceWorker; let reg; try { reg = await sw.register('sw.js'); } catch { return; }
+  const next = (w) => { if (w?.state === 'installed' && sw.controller) w.postMessage('take over'); };
+  next(reg.waiting); reg.addEventListener('updatefound', () => { const w = reg.installing; w?.addEventListener('statechange', () => next(w)); });
+  // Browsers take their time to look for a new version, so ask: now, and when a game left open is picked up again.
+  const look = () => { if (sw.controller && document.visibilityState === 'visible') reg.update().catch(() => {}); };
+  look(); document.addEventListener('visibilitychange', look);
 }
 
 boot();

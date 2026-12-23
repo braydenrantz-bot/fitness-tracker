@@ -61,7 +61,7 @@ export class Sound {
       case 'spin': this.#noise(t, { dur: 0.09, f: 700 + 500 * v, f1: 1500 + 700 * v, q: 1.6, gain: 0.30, a: 0.03 }); break;
       // One frame of a camera on motor drive.
       case 'shutter': this.#noise(t, { dur: 0.016, type: 'highpass', f: 3600, gain: 0.42 }); this.#tone(t, { f: 1900, f1: 900, dur: 0.012, type: 'square', gain: 0.05 }); this.#noise(t + 0.034, { dur: 0.022, type: 'highpass', f: 2300, gain: 0.28 }); break;
-      case 'stomp': this.#tone(t, { f: 145, f1: 42, dur: 0.24, gain: 0.85 }); this.#noise(t, { dur: 0.05, type: 'lowpass', f: 900, gain: 0.5 }); this.#crunch(t + 0.012, 13, 0.20); break;
+      case 'stomped': this.#tone(t, { f: 145, f1: 42, dur: 0.24, gain: 0.85 }); this.#noise(t, { dur: 0.05, type: 'lowpass', f: 900, gain: 0.5 }); this.#crunch(t + 0.012, 13, 0.20); break;
       case 'clean': this.#tone(t, { f: 130, f1: 48, dur: 0.17, gain: 0.6 }); this.#crunch(t + 0.01, 10, 0.17); break;
       case 'sketchy': this.#tone(t, { f: 120, f1: 60, dur: 0.12, gain: 0.45 }); for (let i = 0; i < 4; i++) this.#noise(t + 0.05 + i * 0.075, { dur: 0.075, f: 1300 - i * 170, q: 2.2, gain: 0.5 - i * 0.09 }); break;
       case 'bail': for (const [d, f, g] of [[0, 130, 0.8], [0.17, 105, 0.6], [0.31, 118, 0.42], [0.42, 92, 0.3]]) { this.#tone(t + d, { f, f1: f * 0.4, dur: 0.16, gain: g }); this.#crunch(t + d, 7, 0.17 * (0.4 + g)); } this.#noise(t + 0.5, { dur: 0.7, f: 1700, f1: 500, q: 0.7, gain: 0.42, a: 0.05 }); break;

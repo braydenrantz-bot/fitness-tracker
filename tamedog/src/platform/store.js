@@ -36,20 +36,28 @@ function heal(base, saved) {
   return out;
 }
 
+function read(raw) {
+  let d = fresh();
+  try { if (raw) d = heal(d, JSON.parse(raw)); } catch { /* unreadable: start fresh */ }
+  if (!d.boards.includes('house')) d.boards.unshift('house');
+  if (!d.skies.includes('bluebird')) d.skies.unshift('bluebird');
+  if (!d.boards.includes(d.board)) d.board = 'house';
+  if (!d.skies.includes(d.sky)) d.sky = 'bluebird';
+  if (!['regular', 'goofy'].includes(d.stance)) d.stance = 'regular';
+  if (!['throw', 'flick', null].includes(d.control)) d.control = null;
+  return d;
+}
+
 export class Store {
   constructor(storage) {
     this.storage = storage;
-    this.data = fresh();
     this.listeners = new Set();
-    try { const raw = storage?.getItem(KEY); if (raw) this.data = heal(fresh(), JSON.parse(raw)); } catch { /* unreadable: start fresh */ }
-    const d = this.data;
-    if (!d.boards.includes('house')) d.boards.unshift('house');
-    if (!d.skies.includes('bluebird')) d.skies.unshift('bluebird');
-    if (!d.boards.includes(d.board)) d.board = 'house';
-    if (!d.skies.includes(d.sky)) d.sky = 'bluebird';
-    if (!['regular', 'goofy'].includes(d.stance)) d.stance = 'regular';
-    if (!['throw', 'flick', null].includes(d.control)) d.control = null;
+    let raw = null; try { raw = storage?.getItem(KEY); } catch { /* blocked */ }
+    this.data = read(raw);
   }
+
+  /** The game may be open in two tabs. Take over what the other one saves, so neither wipes the other's progress. */
+  watch(win) { win.addEventListener('storage', (e) => { if (e.key !== KEY && e.key !== null) return; Object.assign(this.data, read(e.newValue)); this.listeners.forEach((f) => f(this.data)); }); }
 
   save() {
     try { this.storage?.setItem(KEY, JSON.stringify(this.data)); } catch { /* full or blocked */ }
@@ -61,7 +69,7 @@ export class Store {
 
   on(f) { this.listeners.add(f); return () => this.listeners.delete(f); }
 
-  reset() { this.data = fresh(); this.save(); }
+  reset() { Object.assign(this.data, fresh()); this.save(); }
 
   // ---- bookkeeping -------------------------------------------------------
 

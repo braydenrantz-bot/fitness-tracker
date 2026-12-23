@@ -1,13 +1,14 @@
-// Offline play. The whole game is a few dozen small files: keep a copy, answer
-// from it at once, and refresh it in the background for next time.
+// Offline play. The game is a few dozen small files that only work as a set, so
+// a version is fetched whole, kept whole and replaced whole, never file by file.
 //
-// This worker only looks after this folder and only touches caches whose names
-// start with "tamedog-". Another app on the same site may clear every cache it
-// does not know, so a missing cache is normal here: it is simply filled again.
+// This worker only answers for the files listed here and only touches caches
+// whose names start with "tamedog-". Another app on the same address may clear
+// every cache it does not know; then the set is fetched again.
 
-const CACHE = 'tamedog-v1';
+const VERSION = 'eae84408b2'; // written by tools/stamp.mjs, from what is in the files
+const CACHE = `tamedog-${VERSION}`;
 const FILES = [
-  './', 'index.html', 'style.css', 'manifest.webmanifest', 'vendor/three.js',
+  'index.html', 'style.css', 'manifest.webmanifest', 'vendor/three.js',
   'src/main.js', 'src/app.js', 'src/modes/play.js',
   'src/core/flight.js', 'src/core/quat.js', 'src/core/sensors.js', 'src/core/sim.js', 'src/core/tricks.js',
   'src/game/line.js', 'src/game/quests.js', 'src/game/rules.js', 'src/game/snow.js',
@@ -20,24 +21,26 @@ const FILES = [
   'assets/icons/icon-192.png',
 ];
 
-self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
-});
+let filling = null;
+const fill = () => (filling ||= caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).finally(() => { filling = null; }));
+
+// No hurry here: a page that is still loading must not get half of each version.
+self.addEventListener('install', (e) => e.waitUntil(fill()));
+self.addEventListener('message', (e) => { if (e.data === 'take over') self.skipWaiting(); });
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith('tamedog-') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 self.addEventListener('fetch', (e) => {
-  const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== location.origin || !url.href.startsWith(self.registration.scope)) return;
+  const { scope } = self.registration; const at = e.request.url.split(/[?#]/)[0];
+  if (e.request.method !== 'GET' || !at.startsWith(scope)) return;
+  const file = decodeURI(at.slice(scope.length)) || 'index.html';
+  if (!FILES.includes(file)) return;
   e.respondWith((async () => {
-    const cache = await caches.open(CACHE);
-    const page = e.request.mode === 'navigate';
-    const kept = await cache.match(page ? 'index.html' : e.request, { ignoreSearch: true });
-    const fresh = fetch(e.request).then((r) => { if (r.ok && r.type === 'basic') cache.put(page ? 'index.html' : e.request, r.clone()).catch(() => {}); return r; });
-    if (!kept) return fresh;
-    e.waitUntil(fresh.catch(() => {}));
-    return kept;
+    const kept = await (await caches.open(CACHE)).match(file);
+    if (kept) return kept;
+    e.waitUntil(fill().catch(() => {}));
+    return fetch(e.request);
   })());
 });

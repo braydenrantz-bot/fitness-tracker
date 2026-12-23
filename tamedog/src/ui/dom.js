@@ -37,6 +37,13 @@ export const raw = (s) => new Raw(s);
 export const num = (n) => Math.round(n).toLocaleString('en-US');
 export const plural = (n, one, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
 export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Repaint part of a screen without dropping the keyboard focus that was in it. */
+export function repaint(root, paint) {
+  const label = (b) => b.getAttribute('aria-label') || b.textContent; const was = root.contains(document.activeElement) && document.activeElement.matches('button') ? label(document.activeElement) : null;
+  paint(); if (was === null || root.contains(document.activeElement)) return;
+  const all = [...root.querySelectorAll('button:not([disabled])')]; (all.find((b) => label(b) === was) || root.querySelector('[data-focus]') || all[0])?.focus({ preventScroll: true });
+}
+
 export const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Roll a number up to its value. */

@@ -5,7 +5,7 @@ import { h, raw, num, countUp, holdable, calm } from '../ui/dom.js';
 import { ICONS, SIGNS } from '../ui/icons.js';
 import { lockup } from '../ui/type.js';
 import { dogHeadSVG } from '../ui/dog.js';
-import { ALL_IDS, BAILS, GRABS, LANDINGS, basePoints, coach, howTo, inBook, nameParts, parseId, rating, trickName } from '../core/tricks.js';
+import { ALL_IDS, BAILS, GRABS, LANDINGS, basePoints, coach, howTo, inBook, nameParts, parseId, rating, trickName, grabSpots } from '../core/tricks.js';
 import { idealPath, withRates } from '../core/sim.js';
 import { FLOW_MAX, Run } from '../game/rules.js';
 import { LETTERS, Snow, dogLine, dogThrow } from '../game/snow.js';
@@ -154,15 +154,15 @@ class Controller {
   #askLine(want) {
     if (this.free && want) {
       const b = h('button.chip.hit', { 'aria-label': `Practising ${trickName(want)}. Tap for another trick.` }, raw(SIGNS[rating(want)]), h('span', trickName(want, false)), raw(ICONS.next.replace('<svg', '<svg width="17" height="17"')));
-      b.addEventListener('click', (e) => { e.stopPropagation(); if (this.phase !== 'ready') return; this.skipped.push(want); this.guided = true; this.target = nextTrick(this.app.d.tricks, this.skipped.slice(-12)); this.#ready(); });
+      b.addEventListener('click', (e) => { e.stopPropagation(); if (this.phase !== 'ready') return; this.skipped.push(want); this.guided = true; this.target = nextTrick(this.app.d.tricks, this.skipped.slice(-12)); this.#ready(); if (!e.detail) this.ask.querySelector('button')?.focus(); });
       return this.lesson ? h('div.chip', h('span', 'First jump: '), raw(SIGNS[rating(want)]), h('span', trickName(want))) : b;
     }
     if (this.game && want) return h('div.chip', raw(SIGNS[rating(want)]), h('span', `Match it: ${trickName(want)}`));
     const r = this.run;
-    if (r?.money) return h('div.chip', raw(ICONS.flake.replace('<svg', '<svg width="20" height="20"')), h('span', 'Last jump: the money booter. Double points.'));
+    const them = this.rival?.jumps[r?.n]; const theirs = them && `${this.rival.name || 'They'}: ${them.bail ? 'bailed here' : `${trickName(them.id, them.switched)}, ${num(them.points)}`}`;
+    if (r?.money) return h('div.chip', raw(ICONS.flake.replace('<svg', '<svg width="20" height="20"')), h('span', theirs ? `Double points. ${theirs}` : 'Last jump: the money booter. Double points.'));
     if (r?.closed) return h('div.chip', raw(SIGNS[r.closed]), h('span', { green: 'Green trails are closed', blue: 'Green and blue trails are closed', black: 'Only double blacks are open' }[r.closed]));
-    if (this.rival) { const j = this.rival.jumps[r.n]; if (j) return h('div.chip', h('span', `${this.rival.name || 'They'}: ${j.bail ? 'bailed here' : `${trickName(j.id, j.switched)}, ${num(j.points)}`}`)); }
-    return null;
+    return theirs ? h('div.chip', h('span', theirs)) : null;
   }
 
   #words(want, o) {
@@ -186,9 +186,9 @@ class Controller {
   // Names of the grab spots, at the edges of the glass.
   #zones() {
     if (!this.app.d.grabs || this.phase === 'ready') return h('span');
-    const m = (this.stance === 'goofy') !== this.switched; const f = this.switched; const z = (t, s) => h('span', { style: s }, t);
-    const L = m ? ['Mute', 'Indy'] : ['Melon', 'Stale']; const R = m ? ['Melon', 'Stale'] : ['Mute', 'Indy']; if (f) { L.reverse(); R.reverse(); }
-    return h('div.zones', { 'aria-hidden': 'true' }, z(f ? 'Tail' : 'Nose', { top: '13%', left: '50%', transform: 'translateX(-50%)' }), z(f ? 'Nose' : 'Tail', { bottom: '17%', left: '50%', transform: 'translateX(-50%)' }), z(L[0], { left: '10px', top: '34%' }), z(L[1], { left: '10px', top: '60%' }), z(R[0], { right: '10px', top: '34%' }), z(R[1], { right: '10px', top: '60%' }));
+    const names = { nose: 'Nose', tail: 'Tail', mute: 'Mute', indy: 'Indy', melon: 'Melon', stale: 'Stale' };
+    const at = ([x, y]) => (x ? { [x < 0 ? 'left' : 'right']: '10px', top: y > 0 ? '34%' : '60%' } : { left: '50%', transform: 'translateX(-50%)', [y > 0 ? 'top' : 'bottom']: y > 0 ? '13%' : '17%' });
+    return h('div.zones', { 'aria-hidden': 'true' }, Object.entries(grabSpots({ stance: this.stance, switched: this.switched })).map(([id, p]) => h('span', { style: at(p), 'data-grab': id }, names[id])));
   }
 
   #trace(points) {
@@ -238,6 +238,8 @@ class Controller {
   #land(jump) {
     const { app } = this; this.phase = 'poster'; this.jump = jump; this.timers.forEach(clearTimeout); this.timers.clear();
     app.haptics.play('tap');
+    // Nothing counts as a new throw until this one is scored: a dropped phone bounces more than once.
+    if (this.control === 'throw') this.input.disarm();
     // The phone itself has turned round: keep the poster the right way up for the player.
     if (this.control === 'throw') { this.switched = jump.res.endsSwitched; app.turnRound(this.switched); }
     this.#showPoster(this.#lines(this.input.settle(jump)), jump.path, { bail: !!jump.bail, switched: jump.opts.switched });
@@ -274,7 +276,7 @@ class Controller {
   /** The type lands, the score is counted, and the mode decides what is next. */
   #reveal(j) {
     const { app } = this; const c = this.card; const lines = this.#lines(j); if (lines.map((l) => l.text).join('|') !== c.key) this.#setCard(lines);
-    app.sound.play('slam'); app.sound.play(j.bail ? 'bail' : j.landing); app.haptics.play(j.bail ? 'bail' : j.landing === 'stomped' ? 'stomp' : j.landing);
+    app.sound.play('slam'); app.sound.play(j.bail ? 'bail' : j.landing); app.haptics.play(j.bail ? 'bail' : j.landing);
     c.el.classList.add('go');
     const t = parseId(j.id) || {}; const isDog = this.game?.player.dog;
     const log = isDog ? {} : app.store.log(j, { rotation: (t.spin || 0) + 360 * (t.flips || 0), flips: t.flips || 0 });
@@ -325,7 +327,7 @@ class Controller {
   #scoreSnow(j) {
     const g = this.game; const me = g.turn; const isDog = g.player.dog; const o = g.play(j); const name = g.players[me].name; const other = g.players[1 - me].name; const dogI = g.players.findIndex((p) => p.dog);
     const T = trickName(j.id);
-    const text = { set: `${other} ${other === 'You' ? 'have' : 'has'} to match it.`, 'missed-set': `No trick set. ${other === 'You' ? 'Your' : `${other}'s`} turn to set.`, 'too-easy': 'A straight air does not count here.', used: `${T} has been done. Pick a new one next time.`, matched: `Matched. ${g.players[g.setter].name === 'You' ? 'You set' : `${g.players[g.setter].name} sets`} the next one.`, letter: `${name} ${name === 'You' ? 'take' : 'takes'} ${o.letter === 'S' || o.letter === 'N' ? 'an' : 'a'} ${o.letter}.` }[o.kind];
+    const text = { set: `${other} ${other === 'You' ? 'have' : 'has'} to match it.`, 'missed-set': `No trick set. ${other === 'You' ? 'Your' : `${other}'s`} turn to set.`, 'too-easy': 'A straight air does not count here.', used: `${T} has been done. Pick a new one next time.`, matched: `Matched. ${g.players[g.setter].name === 'You' ? 'You set' : `${g.players[g.setter].name} sets`} the next one.`, letter: `${name} ${name === 'You' ? 'take' : 'takes'} ${o.letter === 'W' ? 'a' : 'an'} ${o.letter}.` }[o.kind];
     if (o.kind === 'letter') { this.app.sound.play('letter'); } else if (o.kind === 'matched' || o.kind === 'set') this.after(150, () => this.app.sound.play('cowbell'));
     this.#paintHud(); this.handoff = g.turn !== me; if (g.turn !== me && this.control === 'flick') this.switched = false;
     const nodes = [h('p.note', text)];

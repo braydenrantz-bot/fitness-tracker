@@ -31,6 +31,8 @@ export function levels(f) {
   return out;
 }
 
+const straightAir = () => ({ T: 1.1, h: 1.1, spin: 0, flip: 0, axis: null, lean: 0, power: 0.2 });
+
 /**
  * Read a swipe. points: [{x, y, t}] in px and s, relative to the board's centre,
  * y up; size: the shorter side of the screen in px.
@@ -39,7 +41,7 @@ export function levels(f) {
  * Returns a flight, or null if it was too small to mean anything.
  */
 export function readSwipe(points, size, aim = null) {
-  if (aim && !aim.flips && !aim.spin && points.length) return { T: 1.1, h: 1.1, spin: 0, flip: 0, axis: null, lean: 0, power: 0.2 }; // Straight Air
+  if (aim && !aim.flips && !aim.spin && points.length) return straightAir();
   if (points.length < 2) return null;
   const end = points[points.length - 1];
   // The part that matters is the flick at the end.
@@ -128,12 +130,15 @@ export class FlickInput {
   }
 
   // Arrows flip, A and D spin: hold for power, let go to send it. In the air an
-  // arrow catches with that grab and space catches without one.
+  // arrow catches with that grab and space catches without one. When the trick
+  // asked for is a Straight Air, any of them just pops.
   #key(e) {
     const k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1], a: 1, d: -1, A: 1, D: -1 }[e.key]; const down = e.type === 'keydown';
     if (e.metaKey || e.ctrlKey || e.altKey || this.state === 'off') return;
     if (this.state === 'air' && down && !e.repeat && (k || e.key === ' ')) { e.preventDefault(); const p = Array.isArray(k) ? { x: k[0] * 0.9 + (k[0] ? 0 : 0), y: k[1] * 0.9 + (k[0] ? 0.3 : 0) } : { x: 0, y: 0 }; this.#tap([{ ...p, t0: this.now(), t1: Infinity }]); return; }
-    if (this.state !== 'ready' || !k) return;
+    if (this.state !== 'ready') return;
+    if (this.aim && !this.aim.flips && !this.aim.spin && (k || e.key === ' ')) { if (down && !e.repeat) { e.preventDefault(); this.launch(straightAir()); } return; }
+    if (!k) return;
     e.preventDefault();
     if (down && !e.repeat) { this.hold = { key: e.key, at: this.now() }; this.on.touch?.({ x: 0, y: 0 }); } else if (!down && this.hold?.key === e.key) {
       const power = clamp((this.now() - this.hold.at) / 0.8, 0.08, 1); this.hold = null; const rate = 150 + 610 * power ** 0.85;
@@ -164,7 +169,8 @@ export class FlickInput {
   settle(jump) {
     let grab = null;
     if (!jump.bail && this.grabs && jump.hits.length) {
-      const h = jump.hits; const held = h.some((f) => (f.t1 === Infinity ? this.now() : f.t1) - f.t0 > 0.7);
+      // On screen the board has been turned round for switch, so the taps are too.
+      const h = jump.opts.switched ? jump.hits.map((f) => ({ ...f, x: -f.x, y: -f.y })) : jump.hits; const held = h.some((f) => (f.t1 === Infinity ? this.now() : f.t1) - f.t0 > 0.7);
       grab = grabFrom(h, jump.opts); if (grab === 'melon' && held) grab = 'method';
     }
     return { ...jump, grab };
