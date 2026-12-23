@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Deepest Hole</title>
+<meta name="claude:search" content="A digging game. Steer Pip the mole down one block at a time, fill a bag with ore, sell it, and buy better drills. Ten painted layers, 100 metres each, with relics, neighbours' orders, crews, rush mode and a mystery at the bottom at 1,000 metres. Bright cartoon look with a dark, lamp-lit underground. An incremental mining and upgrade game for phone or keyboard, saved as you go.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2a1433">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%238b5336'/%3E%3Cpath d='M9 0h14v23a7 7 0 01-14 0z' fill='%232a1433'/%3E%3Cpath d='M10 18a6 6 0 0112 0z' fill='%23ffd23f'/%3E%3Crect x='8' y='17.500' width='16' height='2.500' rx='1.200' fill='%23e0a512'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Patrick+Hand&family=Rubik:wght@400;500;700;800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="app" data-scene="boot">
+  <h1 class="unseen">Deepest Hole</h1>
+  <canvas id="view" tabindex="0" aria-label="The hole. Hold an arrow key, or drag, to dig."></canvas>
+  <div id="stick" hidden><i></i></div>
+
+  <!-- While digging -->
+  <section id="hud" aria-label="Lantern, bag and tools">
+    <div id="lamp" class="slab" role="meter" aria-label="Light left, in seconds" aria-valuemin="0">
+      <span class="ico" data-icon="lamp"></span>
+      <span class="gauge"><i class="fill"></i><i class="need"></i><i class="ticks"></i></span>
+      <b id="lamp-n">0</b>
+    </div>
+    <button id="b-pause" class="slab knob" aria-label="Pause"><i></i><i></i></button>
+    <div id="purse-row">
+      <span id="bag" class="slab chip"><span class="ico" data-icon="bag"></span><b></b></span>
+      <span id="money" class="slab chip"><span class="ico" data-icon="coin"></span><b></b></span>
+      <span id="streak" class="slab chip"><b></b><i></i></span>
+    </div>
+    <div id="signs">
+      <span id="sign-page" class="slab chip"><span class="ico" data-icon="page"></span><b></b><span class="ico way" data-icon="arrow"></span></span>
+      <span id="sign-relic" class="slab chip"><span class="ico" data-icon="star"></span><b></b><span class="ico way" data-icon="arrow"></span></span>
+    </div>
+    <button id="core" aria-label="Open the map"><span id="core-rock"></span><span id="core-flag"><b></b></span></button>
+    <div id="tools">
+      <button id="t-home" class="tool"><span class="ico" data-icon="home"></span><b>Home</b><kbd>H</kbd></button>
+      <button id="t-jar" class="tool" aria-label="Open a jar of light"><span class="ico" data-icon="jar"></span><em></em><kbd>F</kbd></button>
+      <button id="t-bomb" class="tool" aria-label="Drop a bomb"><span class="ico" data-icon="bomb"></span><em></em><kbd>B</kbd></button>
+      <button id="t-rush" class="tool" aria-label="Rush"><span class="ico" data-icon="bolt"></span><kbd>Space</kbd></button>
+    </div>
+  </section>
+
+  <div id="banner" aria-live="polite"><b></b><span></span></div>
+  <div id="toasts" aria-live="polite"></div>
+  <p id="hint" role="status"></p>
+
+  <!-- Back in the garden -->
+  <section id="shed" aria-label="Back in the garden">
+    <header>
+      <span class="ico coin" data-icon="coin"></span><b id="purse">0</b>
+      <button id="b-map" class="knob flat" aria-label="Map"><span class="ico" data-icon="map"></span></button>
+      <button id="b-menu" class="knob flat" aria-label="Menu"><span class="ico" data-icon="gear"></span></button>
+    </header>
+    <div id="tabs" role="tablist" aria-label="Garden"></div>
+    <div id="page" role="tabpanel" tabindex="-1"></div>
+    <footer>
+      <p id="aim"></p>
+      <div id="from" role="group" aria-label="Where to start"></div>
+      <button id="b-dive" class="big">Dive</button>
+    </footer>
+  </section>
+
+  <!-- Story captions -->
+  <section id="story" hidden>
+    <button id="story-skip" class="slab">Skip</button>
+    <button id="story-line"><span></span><small>Tap to go on</small></button>
+  </section>
+
+  <!-- Title -->
+  <section id="title">
+    <p id="title-note"></p>
+    <button id="b-go" class="big">Start digging</button>
+    <button id="b-title-menu" class="slab knob" aria-label="Settings"><span class="ico" data-icon="gear"></span></button>
+  </section>
+
+  <div id="modal" hidden><div id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title"></div></div>
+  <noscript>Deepest Hole needs JavaScript to run.</noscript>
+</main>
+<script src="js/data.js"></script>
+<script src="js/world.js"></script>
+<script src="js/game.js"></script>
+<script src="js/art.js"></script>
+<script src="js/paint.js"></script>
+<script src="js/scene.js"></script>
+<script src="js/render.js"></script>
+<script src="js/title.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
