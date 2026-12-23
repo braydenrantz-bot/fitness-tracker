@@ -77,7 +77,7 @@ test('both endings, then a new hole', { skip }, async () => {
     const p = await open({ w: n ? 1280 : 390, h: n ? 800 : 844 });
     await S(p, () => { const g = DHapp.game; g.up.drill = 20; g.up.lantern = 20; g.stats.trips = 99; for (let k = 1; k <= 9; k++) { g.pages.add(k - 1); g.pageText[k - 1] = ['x']; g.best = k * 100; g.atDepot(k); g.openHatch(k); } g.pages.add(9); g.pageText[9] = ['x']; g.events.length = 0; });
     await p.click('#b-go'); await p.waitForFunction(() => DHapp.scene === 'home'); await p.click('#b-dive'); await S(p, () => { const g = DHapp.game; g.mode = 'dive'; g.travel = null; g.p = g.newPlayer(28, 997); g.world.set(28, 997, 0); g.trip.layer = 9; g.trip.top = 997; }); await p.keyboard.down('ArrowDown'); await p.waitForFunction(() => DHapp.scene === 'end', null, { timeout: 15000 }); await p.keyboard.up('ArrowDown');
-    await p.waitForFunction(() => DHapp.ui.telling, null, { timeout: 15000 }); await p.click('#story-skip'); await p.click(`#sheet .acts button:nth-child(${n + 1})`); await p.waitForFunction(() => DHapp.ui.telling); await p.click('#story-skip'); await p.waitForSelector('#sheet .tally'); assert.equal(await S(p, () => [...DHapp.game.endings].join()), kind); assert.equal(await S(p, () => /undefined|NaN|\[object/.test(document.getElementById('sheet').textContent)), false);
+    await p.waitForFunction(() => DHapp.ui.telling, null, { timeout: 15000 }); await p.click('#story-skip'); await p.waitForTimeout(1000); await p.click(`#sheet .acts button:nth-child(${n + 1})`); await p.waitForFunction(() => DHapp.ui.telling); await p.click('#story-skip'); await p.waitForSelector('#sheet .tally'); assert.equal(await S(p, () => [...DHapp.game.endings].join()), kind); assert.equal(await S(p, () => /undefined|NaN|\[object/.test(document.getElementById('sheet').textContent)), false);
     if (n) { await p.click('text=Dig a new hole'); await p.click('#sheet .acts button'); await p.click('#story-skip'); await p.waitForFunction(() => DHapp.scene === 'home'); assert.equal(await S(p, () => DHapp.game.loop), 1); } else { await p.click('text=Back to the garden'); await p.waitForFunction(() => DHapp.scene === 'home'); assert.equal(await S(p, () => DHapp.game.loop), 0); }
     await p.click('#b-dive'); await p.waitForFunction(() => DHapp.scene === 'dive'); assert.deepEqual(p.errs, []); await p.context().close();
   }));
@@ -86,4 +86,12 @@ test('both endings, then a new hole', { skip }, async () => {
 test('nothing can scroll the game off the screen', { skip }, async () => {
   for (const old of [false, true]) { const p = await open({ h: 664 }); if (old) await S(p, () => { document.getElementById('app').style.overflow = 'hidden'; });
     await S(p, () => { document.getElementById('app').scrollTop = 400; document.getElementById('b-dive').scrollIntoView(); }); await p.waitForTimeout(200); assert.equal(await S(p, () => document.getElementById('app').scrollTop + scrollY), 0); await p.context().close(); }
+});
+
+test('an old tab never overwrites newer progress', { skip }, async () => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } }), arg = played(150, 900, 'same'), init = (s) => { if (!localStorage.getItem('deepest-hole-save-v1')) localStorage.setItem('deepest-hole-save-v1', s); };
+  const a = await open({ ctx, init, arg }), b = await open({ ctx, init, arg });
+  await b.click('#b-go'); await b.waitForFunction(() => DHapp.scene === 'home'); await b.click('#b-dive'); await S(b, () => { const g = DHapp.game; g.stats.time += 3600; g.best = g.paidDepth = 420; DHapp.input.want.home = true; }); await b.waitForFunction(() => DHapp.scene === 'home', null, { timeout: 9000 });
+  await a.bringToFront(); await S(a, () => { Object.defineProperty(document, 'hidden', { get: () => true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }); await a.close({ runBeforeUnload: true }); await b.waitForTimeout(300);
+  assert.equal(await S(b, () => JSON.parse(localStorage.getItem('deepest-hole-save-v1')).best), 420); await ctx.close();
 });

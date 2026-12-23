@@ -3,11 +3,11 @@
   'use strict';
   const DH = globalThis.DH, { CX, H, LAYER, C } = DH, S = DH.Scene, $ = (id) => document.getElementById(id);
   const SAVE = 'deepest-hole-save-v1', SETTINGS = 'deepest-hole-settings-v1';
-  const disk = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private window: play on without it */ } } };
+  const disk = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; /* private window: play on without it */ } } };
   const root = $('app'), cv = $('view'), calm = matchMedia('(prefers-reduced-motion: reduce)');
   const view = new DH.View(cv), snd = new DH.Sound(), title = new DH.Title();
   const waits = []; // things to do a moment from now, in game time
-  let scene = 'boot', last = 0, clock = 0, stale = true, saveT = 0, ending = null;
+  let scene = 'boot', last = 0, clock = 0, stale = true, saveT = 0, ending = null, wrote = null; // wrote: the last save this page put on the device
 
   const app = {
     game: new DH.Game(), snd, view, touch: matchMedia('(pointer: coarse)').matches, set: { music: 0.6, sfx: 0.8, shake: true, left: false },
@@ -22,18 +22,27 @@
     did(ok) { if (ok) { drain(); app.save(); } return ok; },
     swap(i) { if (app.game.swapOrder(i)) { snd.click(); app.save(); ui.garden(app.game); } else snd.no(); },
     collect() { const v = app.game.collectCrew(); if (v > 0) snd.coin(6); app.save(); ui.garden(app.game); },
-    dive() { if (scene !== 'home' || ui.busy) return; const g = app.game; if (!g.dive(ui.fromK(g))) return; go('dive'); app.save(); if (g.stats.trips === 1) ui.tip(g, 'h-move', app.touch ? 'Drag anywhere and hold. Pip digs whichever way you drag.' : 'Hold an arrow key to dig. WASD works too.', 9); },
-    newHole() { app.game.newLoop(); view.reset(); ui.last = null; ui.coin = null; ui.begin = 0; waits.length = 0; app.save(); ui.garden(app.game); go('story'); ui.tell([{ text: 'A different garden. The same three knocks.', run: () => knocks() }], () => { go('home'); ui.home(app.game, null); }); },
-    wipe() { app.game = new DH.Game(); fresh(); app.save(true); toTitle(); },
+    dive() { if (scene !== 'home' || ui.busy) return; const g = app.game; if (!g.dive(ui.fromK(g))) return; go('dive'); app.save(); if (g.stats.trips === 1) ui.tip(g, 'h-move', app.touch ? 'Drag anywhere and hold. Pip digs whichever way you drag.' : 'Hold an arrow key, or hold the mouse where you want to dig. WASD works too.', 9); },
+    newHole(twist) { app.game.newLoop(undefined, twist); view.reset(); ui.last = null; ui.coin = null; ui.begin = 0; waits.length = 0; app.save(); ui.garden(app.game); go('story'); ui.tell([{ text: 'A different garden. The same three knocks.', run: () => knocks() }], () => { go('home'); ui.home(app.game, null); }); },
+    wipe() { app.game = new DH.Game(); fresh(); app.wiped = true; app.save(true, true); toTitle(); },
 
     /* Saving */
-    save(must) { const g = app.game; if (!must && !g.stats.trips) return; const d = g.serialize(); disk.set(SAVE, JSON.stringify(d)); saveT = 0; cloud.want = d; pushCloud(); },
-    export() { return 'DH1.' + btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(app.game.serialize())))); },
+    rev: 0, wiped: false, stored: true,
+    save(must, now) { // must: even an untouched hole. now: do not wait to tell the account
+      const g = app.game; saveT = 0; if (!must && !g.stats.trips) return;
+      const there = disk.get(SAVE); if (there && there !== wrote && !must) { const o = read(there); if (o && o.id === g.id && ahead(o.time, o.rev)) { peek = true; return; } if (o) app.rev = Math.max(app.rev, o.rev); }
+      app.rev++; const d = g.serialize(); d.rev = app.rev; wrote = JSON.stringify(d); app.stored = disk.set(SAVE, wrote); cloud.want = d; pushCloud(now);
+    },
+    leaving() { // the page is being hidden or closed. In the garden everything is saved already
+      const there = disk.get(SAVE), o = there && there !== wrote ? read(there) : null; if ((scene === 'dive' || scene === 'end') && !(o && o.id !== app.game.id)) app.save(false, true); else pushCloud(true);
+    },
+    lost() { return !app.stored && cloud.settled && !cloud.doc; }, // nowhere to save at all
+    export() { let s = ''; for (const b of new TextEncoder().encode(JSON.stringify(app.game.serialize()))) s += String.fromCharCode(b); return 'DH1.' + btoa(s); },
     import(code) { // returns what went wrong, or nothing
       let g; code = code.replace(/\s+/g, '');
       try { if (!code.startsWith('DH1.')) throw 0; g = new DH.Game().load(JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(code.slice(4)), (ch) => ch.charCodeAt(0))))); } catch (e) { return code ? 'That is not a Deepest Hole code. Check that all of it was copied.' : 'Paste a code into the box first.'; }
       if (app.game.stats.trips && app.sure !== code) { app.sure = code; return 'That hole is ' + g.best + ' m deep. It will replace this one, which is ' + app.game.best + ' m deep. Press again to load it.'; }
-      app.sure = null; ui.now.then = null; ui.close(); app.game = g; fresh(); app.save(true); arrive(); return '';
+      app.sure = null; ui.now.then = null; ui.close(); app.game = g; fresh(); app.save(true, true); arrive(); return '';
     },
   };
   const ui = new DH.UI(app);
@@ -45,7 +54,7 @@
     if (s === 'dive') cv.focus({ preventScroll: true });
     if (s === 'home') { view.skyI = S.skyIndex(app.game.stats.trips); $('b-dive').focus({ preventScroll: true }); }
   }
-  function fresh() { view.reset(); view.crate = view.noDrill = view.hidePip = view.bare = false; ui.last = null; ui.coin = null; ui.lastDepots = -1; ui.begin = 0; ui.quiet(); waits.length = 0; ending = null; }
+  function fresh() { view.reset(); view.crate = view.noDrill = view.hidePip = view.bare = false; ui.last = null; ui.coin = null; ui.lastDepots = -1; ui.begin = 0; ui.quiet(); ui.hush(); waits.length = 0; ending = null; }
   function size() {
     const w = root.clientWidth, h = root.clientHeight; if (!w || !h) return;
     view.resize(w, h, Math.min(devicePixelRatio || 1, app.quality || 2)); view.snap = true; stale = true; setInset();
@@ -57,7 +66,7 @@
   }
   function toTitle() {
     const g = app.game, old = g.stats.trips > 0; go('title'); clock = 0;
-    ui['title-note'].textContent = old ? g.best + ' m deep, ' + DH.short(g.coins) + ' coins' : ''; ui['b-go'].textContent = old ? 'Keep digging' : 'Start digging'; ui['b-go'].focus({ preventScroll: true });
+    ui['title-note'].textContent = old ? (g.loop ? 'Hole ' + (g.loop + 1) + ', ' : '') + g.best + ' m deep, ' + DH.short(g.coins) + ' coins' : ''; ui['b-go'].textContent = old ? 'Keep digging' : 'Start digging'; ui['b-go'].focus({ preventScroll: true });
   }
   function start() { snd.wake(); if (app.game.stats.trips) arrive(); else intro(); }
   function arrive() { // into the garden from a save
@@ -88,12 +97,12 @@
       { text: 'You have a drill, a pen and ten pages in your own handwriting.' },
     ], choose));
   }
-  function choose() { ui.open({ title: 'What do you do?', acts: [['Leave the drill for them', () => { ui.close(); leave(); }, 'big'], ['Keep the drill', () => { ui.close(); keep(); }, 'big']] }); }
+  function choose() { ui.open({ title: 'What do you do?', slow: 900, acts: [['Leave the drill for them', () => { ui.close(); leave(); }, 'big'], ['Keep the drill', () => { ui.close(); keep(); }, 'big']] }); }
   function leave() {
     const e = view.end, g = app.game; e.kind = 'leave';
     ui.tell([
       { text: 'You drop the pages down the hole one at a time, so they land where you found them.', run: () => { for (let i = 0; i < 10; i++) app.after(0.3 + i * 0.28, () => { snd.noise(0.12, { f: 3600, v: 0.05 }); view.part({ x: e.x + 2, y: H + 0.6, vx: -2.6 - Math.random() * 0.5, vy: 2.6, g: -7.5, life: 1.3, r: 0.17, col: '#fffaf0', k: 'chip' }); }); } },
-      { text: 'You put the drill in a crate, and the crate over the hole so nobody falls in.', must: true, run: () => { e.crate = true; view.kick(0.3); snd.on({ type: 'thud', x: g.p.px, y: g.p.py }, g); } },
+      { text: 'You put the drill in a crate, and the crate over the hole so nobody falls in. It will be rusty by morning. It always is.', must: true, run: () => { e.crate = true; view.kick(0.3); snd.on({ type: 'thud', x: g.p.px, y: g.p.py }, g); } },
       { text: 'Then you write a note. Two words are enough.' },
       { text: 'In the morning somebody small will open that door. You would stay to see their face, but you remember it.' },
       { text: 'You give the ground three knocks for luck, and go home the long way.', run: () => knocks() },
@@ -139,7 +148,7 @@
       if (hit(0)) { w.rush = true; this.skip = true; } if (hit(2)) w.bomb = true; if (hit(3)) w.jar = true; if (hit(1)) w.home = true; if (hit(9)) pause();
       this.pad.was = g.buttons.map((q) => q.pressed);
     },
-    padMenus() { let g = null; try { for (const q of navigator.getGamepads ? navigator.getGamepads() : []) if (q && q.connected) { g = q; break; } } catch (e) { return; } if (!g) return; const on = !!(g.buttons[0] && g.buttons[0].pressed), was = this.pad.a; this.pad.a = on; if (!on || was) return; snd.wake(); if (ui.busy) { const b = ui.sheet.querySelector('.acts button'); if (b) b.click(); } else if (ui.telling) ui.telling.next(); else if (scene === 'title') start(); else if (scene === 'home') app.dive(); },
+    padMenus() { let g = null; try { for (const q of navigator.getGamepads ? navigator.getGamepads() : []) if (q && q.connected) { g = q; break; } } catch (e) { return; } if (!g) return; const on = !!(g.buttons[0] && g.buttons[0].pressed), was = this.pad.a; this.pad.a = on; if (!on || was || (scene === 'dive' && !ui.busy)) return; (this.pad.was = this.pad.was || [])[0] = true; snd.wake(); if (ui.busy) { const b = ui.sheet.querySelector('.acts button'); if (b) b.click(); } else if (ui.telling) ui.telling.next(); else if (scene === 'title') start(); else if (scene === 'home') app.dive(); },
   };
   const at = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   cv.addEventListener('pointerdown', (e) => {
@@ -175,7 +184,10 @@
   addEventListener('keyup', (e) => { const d = DIRS[e.code]; if (d) input.keys = input.keys.filter((k) => k !== d); });
   addEventListener('blur', () => { input.keys = []; input.clear(); });
   const pause = () => { if (!ui.busy) ui.settings(scene === 'dive' ? 'Paused' : 'Settings', scene === 'title' ? 'title' : ''); };
-  const tool = (id, what) => $(id).addEventListener('click', () => { input.want[what] = true; if (document.activeElement === $(id)) cv.focus({ preventScroll: true }); });
+  const tool = (id, what) => { // a second finger never makes a click, so fingers act on the way down
+    let at = -1e9; const n = $(id), use = () => { input.want[what] = true; if (document.activeElement === n) cv.focus({ preventScroll: true }); };
+    n.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse') return; at = performance.now(); use(); }); n.addEventListener('click', () => { if (performance.now() - at > 700) use(); });
+  };
   tool('t-home', 'home'); tool('t-bomb', 'bomb'); tool('t-jar', 'jar'); tool('t-rush', 'rush');
   $('b-pause').addEventListener('click', pause); $('b-menu').addEventListener('click', pause); $('b-title-menu').addEventListener('click', pause);
   for (const id of ['core', 'b-map']) $(id).addEventListener('click', () => { snd.click(); ui.map(app.game); });
@@ -186,7 +198,7 @@
     const g = app.game;
     while (g.events.length) for (const e of g.events.splice(0)) {
       view.on(e, g); snd.on(e, g); ui.on(e, g);
-      if (e.type === 'home') { go('home'); ui.home(g, e.sum); app.save(); }
+      if (e.type === 'home') { go('home'); ui.home(g, e.sum); app.save(false, true); }
       else if (e.type === 'bottom') bottom();
       else if (e.type === 'hurt' || e.type === 'relic' || e.type === 'page') try { if (navigator.vibrate) navigator.vibrate(e.type === 'hurt' ? 45 : [20, 50, 30]); } catch (err) { /* no buzz */ }
     }
@@ -199,7 +211,7 @@
     if (raw < 0.25 && scene !== 'title') { slow += (raw > 0.026 ? raw : -raw * 1.5); if (slow < 0) slow = 0; if (slow > 2.5 && view.dpr > 1) { slow = 0; app.quality = view.dpr > 1.5 ? 1.5 : 1; size(); } }
   }
   function tick(dt, blind) {
-    const g = app.game; clock += dt; input.padMenus();
+    together(); const g = app.game; clock += dt; input.padMenus();
     if (scene === 'title') { title.draw(view.c, view.w, view.h, view.dpr, clock, root.clientWidth >= 640 && root.clientWidth >= root.clientHeight ? 24 : 128, { calm: calm.matches, scarf: g.scarf, drill: g.up.drill }); return; }
     if (ui.busy && scene === 'dive') { if (stale) { stale = false; view.draw(g, 0); ui.hud(g, view, 0); } return; }
     if (scene === 'dive') { g.step(dt, input.read(dt)); saveT += dt; if (saveT > 20) app.save(); }
@@ -207,48 +219,76 @@
     for (let i = waits.length - 1; i >= 0; i--) { waits[i].t -= dt; if (waits[i].t <= 0) { const [w] = waits.splice(i, 1); w.fn(); } }
     drain(); stale = false;
     if (!blind) view.draw(g, dt);
-    if (scene === 'dive') { ui.hud(g, view, dt); if (g.trip.top >= 12 && g.mode === 'dive' && !g.tips.has('h-climb') && !(ui.hintT > 0)) ui.tip(g, 'h-climb', 'Pip clings to walls, so you can always climb back up.'); } else if (scene === 'home') ui.purseTick(g, dt);
+    if (scene === 'dive') { ui.hud(g, view, dt); if (g.trip.top >= 12 && g.mode === 'dive' && !g.tips.has('h-climb') && !(ui.hintT > 0)) ui.tip(g, 'h-climb', 'Pip clings to walls, so you can climb back up along any of them.'); else if (g.mode === 'dive' && !g.tips.has('h-page') && !(ui.hintT > 0)) { const q = g.goal(); if (q.kind === 'page' && q.near) ui.tip(g, 'h-page', 'A journal page is close. Follow the arrow at the top.'); } } else if (scene === 'home') ui.purseTick(g, dt);
     snd.frame(g);
   }
-  document.addEventListener('visibilitychange', () => { const off = document.hidden; snd.sleep(off); if (off) { app.save(); if (scene === 'dive' && !ui.busy && app.game.mode === 'dive') pause(); } else last = performance.now(); });
-  addEventListener('pagehide', () => app.save());
+  document.addEventListener('visibilitychange', () => { const off = document.hidden; snd.sleep(off); if (off) { app.leaving(); if (scene === 'dive' && !ui.busy && app.game.mode === 'dive') pause(); } else { last = performance.now(); if (scene === 'title' || scene === 'home') peek = true; } });
+  addEventListener('pagehide', () => app.leaving());
 
-  /* ---------- The same hole on every device ---------- */
-  const cloud = { doc: null, ready: false, busy: false, want: null, at: 0, timer: 0 };
-  async function pushCloud() {
-    if (!cloud.ready || !cloud.doc || cloud.busy || !cloud.want) return;
-    const wait = cloud.at + 25000 - Date.now(); if (wait > 0) { if (!cloud.timer) cloud.timer = setTimeout(() => { cloud.timer = 0; pushCloud(); }, wait); return; }
-    const d = cloud.want; cloud.want = null; cloud.busy = true; cloud.at = Date.now();
-    try { await cloud.doc.set({ v: 1, id: d.id, time: Math.round(d.stats.time), best: d.best, at: d.at, save: JSON.stringify(d) }); } catch (e) { if (e && (e.code === 'unavailable' || e.code === 'resource_exhausted')) cloud.want = cloud.want || d; else cloud.doc = null; }
+  /* ---------- One hole, many places ----------
+     The same hole can be open in two tabs and on two devices. Every save carries a counter (rev), and a page
+     that is behind never writes over one that is ahead. */
+  const calmNow = () => (scene === 'title' || scene === 'home') && !ui.busy && !ui.telling;
+  const ahead = (time, rev) => time > app.game.stats.time + 1 || (Math.abs(time - app.game.stats.time) <= 1 && rev > app.rev);
+  function read(text) { try { const d = JSON.parse(text), g = new DH.Game().load(d); return { g, id: g.id, time: g.stats.time, rev: d.rev | 0 }; } catch (e) { return null; } }
+  function take(o) { app.game = o.g; app.rev = o.rev; fresh(); if (scene === 'home' && o.g.stats.trips) arrive(); else toTitle(); }
+  let peek = false; // another tab has saved: look at it as soon as nothing is going on here
+  function look() {
+    peek = false; const text = disk.get(SAVE); if (!text || text === wrote) return;
+    const o = read(text); if (!o) return; if (o.id !== app.game.id || ahead(o.time, o.rev)) { wrote = text; take(o); }
+  }
+  addEventListener('storage', (e) => { if (e.key === SAVE) peek = true; });
+
+  const me = Math.random().toString(36).slice(2), STOP = /permission|unauth|invalid|not_found|precondition/;
+  const cloud = { doc: null, ready: false, settled: false, busy: false, want: null, now: false, at: -1e9, seen: 0, fails: 0, timer: 0, far: null };
+  const synced = { mem: null, get() { return this.mem || disk.get(SAVE + '-synced'); }, set(id, rev) { this.mem = id + ':' + rev; disk.set(SAVE + '-synced', this.mem); } };
+  async function pushCloud(now) {
+    cloud.now = cloud.now || !!now; if (!cloud.ready || !cloud.doc || cloud.busy || !cloud.want || cloud.far) return;
+    const wait = cloud.fails || !cloud.now ? cloud.at + 25000 * (1 + cloud.fails) - performance.now() : 0;
+    if (wait > 0) { if (!cloud.timer) cloud.timer = setTimeout(() => { cloud.timer = 0; pushCloud(); }, Math.min(wait, 150000)); return; }
+    cloud.busy = true;
+    try { // not heard from the account for a while? Ask before writing
+      if (!document.hidden && performance.now() - cloud.seen > 60000 && cloud.doc.get) { const s = await cloud.doc.get(); cloud.seen = performance.now(); if (s && s.exists) heard(s.data()); }
+      if (cloud.far) { cloud.busy = false; return; }
+      const d = cloud.want; cloud.want = null; cloud.now = false; cloud.at = performance.now();
+      try { await cloud.doc.set({ v: 1, id: d.id, by: me, rev: d.rev, time: Math.round(d.stats.time), best: d.best, at: d.at, save: JSON.stringify(d) }); cloud.fails = 0; cloud.seen = performance.now(); synced.set(d.id, d.rev); } catch (e) { cloud.want = cloud.want || d; throw e; }
+    } catch (e) { cloud.at = performance.now(); if (STOP.test((e && e.code) || '') || ++cloud.fails > 5) cloud.doc = null; }
     cloud.busy = false; if (cloud.want) pushCloud();
   }
-  function meet(far) { // compare the copy kept with your account to the one on this device
-    const g = app.game, mine = g.stats.time; let other = null;
-    if (far && typeof far.save === 'string') try { other = new DH.Game().load(JSON.parse(far.save)); } catch (e) { other = null; }
-    const keep = () => { cloud.ready = true; if (g.stats.trips) app.save(); }, take = () => { cloud.ready = true; app.game = other; fresh(); disk.set(SAVE, JSON.stringify(other.serialize())); if (scene === 'title') toTitle(); else arrive(); };
-    if (!other || !other.stats.trips) return keep();
-    if (!g.stats.trips) return scene === 'title' ? take() : ask();
-    if (other.id === g.id && other.stats.time <= mine + 1) return keep();
-    if (other.id === g.id && scene === 'title') return take();
-    ask();
-    function ask() { const say = (q) => q.best + ' m deep, ' + DH.clock(q.stats.time) + ' underground'; ui.open({ queue: true, title: 'You have two holes', body: [DH.el('p', null, 'On this device: ' + say(g) + '.'), DH.el('p', null, 'Saved with your account: ' + say(other) + '.'), DH.el('p', null, 'Which one do you want to keep?')], acts: [['The one on this device', () => { ui.close(); keep(); }, 'plain'], ['The one with my account', () => { ui.close(); take(); }, 'plain']] }); }
+  function heard(d) { // what the account holds now
+    if (cloud.ready && (!d || d.by === me || (d.id === app.game.id && !ahead(+d.time || 0, d.rev | 0)))) return;
+    cloud.far = { d };
   }
+  function meet(d) { // compare the copy kept with your account to the one on this device
+    const g = app.game, o = d && typeof d.save === 'string' ? read(d.save) : null, clean = synced.get(), was = app.rev;
+    const keep = () => { cloud.far = null; cloud.ready = true; if (o) app.rev = Math.max(app.rev, o.rev); if (o && o.id === g.id && o.rev === was && o.time === g.stats.time) synced.set(o.id, o.rev); else if (g.stats.trips || app.wiped) app.save(true); };
+    const use = () => { cloud.far = null; cloud.ready = false; app.wiped = false; take(o); app.rev--; app.save(true); cloud.want = null; cloud.ready = true; synced.set(o.id, app.rev); };
+    if (d && !o) { cloud.far = null; cloud.doc = null; return; } // made by something newer than this page: leave it alone
+    if (!o || app.wiped) return keep();
+    if (o.id === g.id && !ahead(o.time, o.rev)) return keep();
+    const same = clean === g.id + ':' + app.rev; // nothing here that the account has not seen
+    if (!g.stats.trips ? scene === 'title' : same || (o.id === g.id && !clean && scene === 'title')) return use();
+    if (!cloud.ready && !o.g.stats.trips) return keep();
+    const say = (q) => q.best + ' m deep, ' + DH.clock(q.stats.time) + ' underground';
+    ui.open({ queue: true, title: 'You have two holes', body: [DH.el('p', null, 'On this device: ' + say(g) + '.'), DH.el('p', null, 'Saved with your account: ' + say(o.g) + '.'), DH.el('p', null, 'Which one do you want to keep?')], acts: [['The one on this device', () => { ui.close(); keep(); }, 'plain'], ['The one with my account', () => { ui.close(); use(); }, 'plain']] });
+  }
+  function together() { if (!calmNow()) return; if (peek) look(); if (cloud.far && !cloud.far.asked) { cloud.far.asked = true; meet(cloud.far.d); } }
   async function linkCloud() {
     try {
       if (!window.claude || !window.claude.use) return;
       const [db, user] = await Promise.all([window.claude.use('db'), window.claude.use('user')]); if (!db || !user) return;
       const id = await user.id(); if (!id) return;
-      const doc = db.doc('data/users/' + id + '/save'); let done = false, stop = null;
-      stop = doc.onSnapshot((s) => { if (done || s.metadata.fromCache || s.metadata.hasPendingWrites) return; done = true; if (stop) stop(); cloud.doc = doc; meet(s.exists ? s.data() : null); }, () => { done = true; });
-      if (done) stop();
-    } catch (e) { /* no account copy: the one on this device still works */ }
+      const doc = db.doc('data/users/' + id + '/save');
+      doc.onSnapshot((s) => { if (s.metadata.fromCache || s.metadata.hasPendingWrites) return; cloud.settled = true; cloud.seen = performance.now(); if (!cloud.ready) cloud.doc = doc; heard(s.exists ? s.data() : null); }, () => { cloud.settled = true; });
+      return;
+    } catch (e) { /* no account copy: the one on this device still works */ } finally { if (!cloud.doc) setTimeout(() => { cloud.settled = true; if (scene === 'home' && !ui.busy) ui.garden(app.game); }, window.claude ? 8000 : 0); }
   }
 
   /* ---------- Go ---------- */
   function boot(hot) {
     try { Object.assign(app.set, JSON.parse(disk.get(SETTINGS) || '{}')); } catch (e) { /* defaults are fine */ }
-    const saved = hot && hot.save ? hot.save : disk.get(SAVE);
-    if (saved) try { app.game.load(typeof saved === 'string' ? JSON.parse(saved) : saved); } catch (e) { app.game = new DH.Game(); disk.set(SAVE + '-unread', typeof saved === 'string' ? saved : JSON.stringify(saved)); }
+    wrote = disk.get(SAVE); const saved = hot && hot.save ? hot.save : wrote;
+    if (saved) try { const d = typeof saved === 'string' ? JSON.parse(saved) : saved; app.game.load(d); app.rev = d.rev | 0; } catch (e) { app.game = new DH.Game(); disk.set(SAVE + '-unread', typeof saved === 'string' ? saved : JSON.stringify(saved)); }
     app.apply(); size(); new ResizeObserver(size).observe(root); root.addEventListener('scroll', () => { root.scrollTop = root.scrollLeft = 0; }); // older phones, where clip is unknown
     calm.addEventListener('change', app.apply);
     if (hot && hot.scene === 'home' && app.game.stats.trips) arrive(); else toTitle();
@@ -257,6 +297,6 @@
   }
   app.ui = ui; app.input = input; app.tick = tick; globalThis.DHapp = app; Object.defineProperty(app, 'scene', { get: () => scene });
   const hot = window.claude && window.claude.hot;
-  if (hot && hot.snapshot) hot.snapshot(() => ({ save: app.game.stats.trips ? app.game.serialize() : null, scene: scene === 'title' ? 'title' : 'home' }));
+  if (hot && hot.snapshot) hot.snapshot(() => ({ save: app.game.stats.trips ? Object.assign(app.game.serialize(), { rev: app.rev }) : null, scene: scene === 'title' ? 'title' : 'home' }));
   if (hot && hot.ready) hot.ready(boot); else boot(hot && hot.data ? hot.data : {});
 })();

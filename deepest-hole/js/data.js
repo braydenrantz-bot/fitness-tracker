@@ -9,13 +9,13 @@
   DH.H = 1000;        // rows, one per metre
   DH.CX = 30;         // the main shaft's column
   DH.LAYER = 100;     // metres per layer
-  DH.GEN_VERSION = 1; // bump when generation changes: old saves keep progress, not tunnels
+  DH.GEN_VERSION = 2; // bump when generation changes: old saves keep progress, not tunnels
 
   /* ---------- Cell types ---------- */
   const C = (DH.C = {
     EMPTY: 0, DIRT: 1, HARD: 2, BEDROCK: 3, BOULDER: 4, SPORE: 5, FIREDAMP: 6, LAVA: 7,
     OBSIDIAN: 8, ICE: 9, BRICK: 10, POT: 11, CHEST: 12, GLOW: 13, CRUSHER: 14, STATUE_R: 15,
-    STATUE_L: 16, HATCH: 17, LAST: 18,
+    STATUE_L: 16, HATCH: 17, LAST: 18, RIB: 19,
     RELIC: 30,  // 30..59, one per relic
     PAGE: 60,   // 60..69, one per layer
     ORE: 100,   // 100..129, three per layer
@@ -44,7 +44,7 @@
       drain: 1, hardT: 0.72, caveT: 0.72, glowName: 'Glowcap',
     },
     {
-      id: 'boneyard', name: 'The Boneyard', line: 'Something enormous lay down here and stayed.',
+      id: 'boneyard', name: 'The Boneyard', line: 'The ribs overhead are loose. Walk under one and it drops. Keep moving.',
       pal: { base: '#a59b72', dark: '#827a58', light: '#c6bd92', back: '#3a382f', back2: '#2e2c26', rim: '#ebe3bd', hard: '#efe6cd', hard2: '#c2b595', fog: '#15130f', glow: '#ffeaa6' },
       drain: 1, hardT: 0.71, caveT: 0.75, glowName: 'Marrow lamp',
     },
@@ -59,7 +59,7 @@
       drain: 1, hardT: 0.73, caveT: 0.8, glowName: 'Street lamp',
     },
     {
-      id: 'furnace', name: 'The Furnace', line: 'Cracked rock is full of gas. It goes off.',
+      id: 'furnace', name: 'The Furnace', line: 'Cracked rock is full of gas. Lava runs downhill. A bomb turns it to stone.',
       pal: { base: '#74303a', dark: '#54212e', light: '#9c4540', back: '#2c121d', back2: '#220d17', rim: '#ff8a55', hard: '#3f3545', hard2: '#2c2433', fog: '#160509', glow: '#8fe9ff' },
       drain: 1, hardT: 0.7, caveT: 0.77, glowName: 'Cool spring',
     },
@@ -95,6 +95,8 @@
     O('Star iron', 'cube', '#9aa7ff', '#4c55b8', '#e6e9ff'), O('Diamond', 'gem', '#c9f4ff', '#6fb7e8', '#ffffff'), O('Fallen star', 'star', '#fff3a0', '#e8b83a', '#ffffff'),
     O('Dawnstone', 'sun', '#ffc23d', '#e2773a', '#fff4c9'), O('Memory glass', 'pane', '#b9f0ff', '#7c8ff0', '#ffffff'), O('First light', 'star', '#ffffff', '#ff9fc0', '#fffbe0'),
   ];
+  const MANY = { 8: 'amethysts', 5: 'fire opals', 7: 'glowpearls', 11: 'moonstones', 13: 'aquamarines', 14: 'sapphires', 16: 'emeralds', 17: 'oracle stones', 19: 'rubies', 20: 'emberhearts', 25: 'diamonds', 26: 'fallen stars', 27: 'dawnstones' };
+  DH.oreWord = (i, n) => (n !== 1 && MANY[i]) || DH.ORES[i].name.toLowerCase();
   DH.VALUE = [5, 11, 23, 48, 100, 210, 440, 920, 1950, 4100];
   const RARITY = [1, 2.6, 7];
   DH.oreLayer = (i) => (i / 3) | 0;
@@ -107,11 +109,11 @@
     'Meteor bit', 'Starcutter', 'Dawnbreaker', 'Sunrise', 'The last drill'];
   const NOSE = [0, 4, 5, 6, 7.5, 9, 11, 13, 16];
   DH.UPGRADES = [
-    { id: 'drill', name: 'Drill', max: 20, base: 32, grow: 1.46, ramp: 1.25, heat: 3, at: 0, tiers: DRILLS, does: 'Digs faster', val: (l) => Math.pow(1.73, l), show: (l) => 'Power ' + DH.short(Math.pow(1.73, l) * 10) },
-    { id: 'lantern', name: 'Lantern', max: 20, base: 26, grow: 1.45, ramp: 1.2, heat: 3, at: 0, does: 'Burns longer, shines further', val: (l) => 45 + 9 * l, show: (l) => (45 + 9 * l) + ' s of light' },
-    { id: 'bag', name: 'Satchel', max: 15, base: 22, grow: 1.66, ramp: 1.2, heat: 3, at: 0, does: 'Carries more ore', val: (l) => 10 + 6 * l, show: (l) => (10 + 6 * l) + ' ore' },
+    { id: 'drill', name: 'Drill', max: 20, base: 32, grow: 1.52, ramp: 1.25, heat: 3, at: 0, tiers: DRILLS, does: 'Digs faster', val: (l) => Math.pow(1.8, l), show: (l) => 'Power ' + DH.short(Math.pow(1.8, l) * 10) },
+    { id: 'lantern', name: 'Lantern', max: 20, base: 26, grow: 1.5, ramp: 1.2, heat: 3, at: 0, does: 'Burns longer, shines further', val: (l) => 38 + 8 * l, show: (l) => Math.round(38 + 8 * l) + ' s of light' },
+    { id: 'bag', name: 'Satchel', max: 15, base: 22, grow: 1.66, ramp: 1.2, heat: 3, at: 0, does: 'Carries more ore', val: (l) => 14 + 7 * l, show: (l) => (14 + 7 * l) + ' ore' },
     { id: 'claws', name: 'Claws', max: 10, base: 70, grow: 2.7, heat: 2, at: 30, does: 'Move faster through tunnels', val: (l) => 6.4 * (1 + 0.1 * l), show: (l) => (100 + 10 * l) + '% speed' },
-    { id: 'nose', name: 'Nose', max: 8, base: 95, grow: 3.1, heat: 2, at: 40, does: 'Smell ore through the dark', val: (l) => NOSE[l], show: (l) => (l ? 'Sniffs ' + NOSE[l] + ' m' : 'Blocked') },
+    { id: 'nose', name: 'Nose', max: 8, base: 95, grow: 3.1, heat: 2, at: 40, does: 'Smells ore through the dark, and relics from further off', val: (l) => NOSE[l], show: (l) => (l ? 'Sniffs ' + NOSE[l] + ' m' : 'Blocked') },
     { id: 'hat', name: 'Hard hat', max: 8, base: 180, grow: 3.0, heat: 2, at: 100, does: 'Hazards cost less light', val: (l) => 1 - 0.09 * l, show: (l) => (l ? '-' + 9 * l + '% damage' : 'No padding') },
     { id: 'rush', name: 'Rush coil', max: 8, base: 140, grow: 3.0, heat: 2, at: 60, does: 'Rush lasts longer, charges sooner', val: (l) => 4 + 0.5 * l, show: (l) => (4 + 0.5 * l).toFixed(1) + ' s rush' },
     { id: 'charm', name: 'Lucky charm', max: 8, base: 320, grow: 2.9, heat: 2, at: 120, does: 'Chance of double ore', val: (l) => 0.05 * l, show: (l) => 5 * l + '% double ore' },
@@ -123,19 +125,19 @@
   DH.upCost = (id, l) => {
     const u = DH.UP[id];
     // cheap to start, then prices warm up over the first four levels
-    const raw = u.base * Math.pow(u.grow, l) * Math.pow(1 + l, u.ramp || 0) * (1 + (u.heat || 0) * Math.min(1, l / 4));
+    const raw = u.base * Math.pow(u.grow, l) * Math.pow(1 + l, u.ramp || 0) * (1 + (u.heat || 0) * Math.pow(Math.min(1, l / 4), 2));
     const mag = Math.pow(10, Math.max(0, Math.floor(Math.log10(raw)) - 1));
     return Math.round(raw / mag) * mag;
   };
   DH.lightRadius = (l) => 3.7 + 0.24 * l;
 
   /* Seconds of drilling for plain soil at power 1. Everything else is a multiple. */
-  DH.hardness = (y) => 0.5 * Math.pow(2.95, Math.max(0, y) / 100);
+  DH.hardness = (y) => 0.5 * Math.pow(2.88, Math.max(0, y) / 100);
   DH.TOUGH = {};
   DH.TOUGH[C.DIRT] = 1; DH.TOUGH[C.HARD] = 2.6; DH.TOUGH[C.BOULDER] = 2.4; DH.TOUGH[C.SPORE] = 1;
   DH.TOUGH[C.FIREDAMP] = 1; DH.TOUGH[C.OBSIDIAN] = 2.2; DH.TOUGH[C.ICE] = 0.55; DH.TOUGH[C.BRICK] = 2;
   DH.TOUGH[C.POT] = 0.5; DH.TOUGH[C.CHEST] = 0.8; DH.TOUGH[C.GLOW] = 0.45; DH.TOUGH[C.CRUSHER] = 4;
-  DH.TOUGH[C.STATUE_R] = 3; DH.TOUGH[C.STATUE_L] = 3; DH.TOUGH[C.LAST] = 1;
+  DH.TOUGH[C.STATUE_R] = 3; DH.TOUGH[C.STATUE_L] = 3; DH.TOUGH[C.LAST] = 1; DH.TOUGH[C.RIB] = 1.2;
 
   /* ---------- Relics: three per layer ---------- */
   const R = (id, name, text) => ({ id, name, text });
@@ -177,7 +179,7 @@
     { id: 'pow', amt: 0.1, text: 'Drill power up 10%' },
     { id: 'glow', amt: 0.5, text: 'Glowing things give 50% more light' },
     { id: 'bonk', amt: 1, text: 'Boulders bounce off your hat' },
-    { id: 'warm', amt: 1, text: 'The cold no longer eats light' },
+    { id: 'jar', amt: 0.5, text: 'Jars of light give 50% more' },
     { id: 'orders', amt: 0.5, text: 'Orders pay 50% more' },
     { id: 'fire', amt: 0.5, text: 'Lava and blasts hurt half as much' },
     { id: 'rush', amt: 0.3, text: 'Rush charges 30% faster' },
@@ -203,26 +205,50 @@
     { title: 'Page six', where: 'On the step of the smallest house',
       text: () => ['There are streets here, and a bakery, and a clock shop with the shutters down.', 'The smallest house has my name carved over the door. I did not go in. You are about to.'] },
     { title: 'Page seven', where: 'On the anvil',
-      text: (s) => ['Too hot for paper, so I kept this one short.', 'You have found ' + (s.relics === 1 ? 'one thing' : n(s.relics) + ' things') + ' that used to belong to somebody. Look at them again.'] },
+      text: (s) => ['Too hot for paper, so I kept this one short.', !s.relics ? 'People keep losing things down here. You have walked past every one of them.' : s.relics === 1 ? 'You have found one thing that used to belong to somebody. Look at it again.' : 'You have found ' + n(s.relics) + ' things that used to belong to somebody. Look at them again.'] },
     { title: 'Page eight', where: 'Under the great clock',
       text: () => ['This is the machine that turns one day into the next. It runs on knocking.', 'My own alarm clock was jammed in the gears, so I wound it. Somebody has to start the morning.'] },
     { title: 'Page nine', where: 'Beside the sleeping moon',
-      text: () => ['I can use your name now, Pip. We are nearly there, and it is my name too.', 'Do not be frightened of the last part. I was, and it was a waste of a good sky.'] },
+      text: () => ['You know whose writing this is by now, Pip. So here is the only thing I never settled. Somebody has to leave the drill. Nobody ever said it had to be us.', 'Do not be frightened of the last part. I was, and it was a waste of a good sky.'] },
     { title: 'Page ten', where: 'In the upside-down garden',
       text: (s) => ['When you reach the last block, knock three times before you break it. It is only polite.', 'It is also how I knew to start. ' + n(s.trips) + ' trips ago. Remember?'] },
   ];
 
+  /* The same ten pages, the next time round */
+  const AGAIN = [
+    () => ['Hello again. This time I knew the knocking before I heard it.', 'The neighbours asked me to stop digging. I told them they were about to.'],
+    () => ['I pressed my thumb into the clay again. There were two prints waiting.', 'They both matched. I have run out of coincidences.'],
+    (s) => ['You have dug ' + n(s.blocks) + ' blocks now, counting the ones from before.', 'I stopped counting mine. You keep better records.'],
+    () => ['The bones have shuffled over to make room.', 'I asked whether they had seen me come through already. They were tactful about it.'],
+    () => ['I knocked first this time. One. Two. Three.', 'Something under the ice laughed. It was my laugh.'],
+    () => ['I did go in. The bed is made and the kettle is on.', 'There are ten pages on the table. I left them where they were. You will want them.'],
+    () => ['Still too hot for paper. Still kept it short.', 'Everything you pick up down here was put down by somebody on purpose.'],
+    () => ['The machine was already wound when I got here.', 'So it was not me who started the morning. Unless I was late.'],
+    () => ['We have both stood on each side of that door now, Pip.', 'Leave the drill or keep it. The sky did not mind either time. I checked.'],
+    () => ['You do not need this page. You know about the three knocks.', 'I wrote it anyway. It is nice to be expected.'],
+  ];
+  DH.pageText = (id, stats, loop) => (loop ? AGAIN[id] : DH.PAGES[id].text)(stats);
+  DH.relicText = (id, relics) => (id === 27 && relics && !relics.has(0) ? 'Size: tiny. The other one is a long way up.' : DH.RELICS[id].text);
+
+  /* A new hole can be dug with a twist: harder, and it pays for it */
+  DH.TWISTS = [
+    { id: 'plain', name: 'Just a hole', text: 'Everything as you know it.' },
+    { id: 'dim', name: 'Dim lamps', text: 'Depots do not refill your light. Ore sells for 40% more.', ore: 1.4 },
+    { id: 'small', name: 'Small pockets', text: 'Your satchel holds half. Ore sells for double.', ore: 2 },
+    { id: 'wild', name: 'Busy ground', text: 'Critters are twice as fast and pay ten times as much.' },
+  ];
+
   /* ---------- Neighbours and their orders ---------- */
   DH.FOLK = [
-    { id: 'nana', name: 'Nana Bristle', job: 'Baker', lines: ['My pans have worn through. {n} {ore} would see me right.', 'The oven wants {n} {ore}. Do not ask what for.', 'Bring {n} {ore} and I will save you a crust.'],
+    { id: 'nana', name: 'Nana Bristle', job: 'Baker', lines: ['My pans have worn through. {n} {ore} would see me right.', 'The oven wants {n} {ore}. Do not ask what for.', 'Bring {n} {ore} and I will save you a crust.', 'The dough will not rise without {n} {ore}. Nor will I.', 'I have a customer who only pays in compliments. {n} {ore} would help.', 'Seed cake for {n} {ore}. That is the going rate.'],
       late: [[500, 'I laid two places for breakfast today. I live alone. {n} {ore}, please.'], [800, 'You came by for bread last night, Pip. At least, I think it was you. {n} {ore}.']] },
-    { id: 'otto', name: 'Otto Tock', job: 'Clockmaker', lines: ['Every clock I own runs eleven minutes slow. {n} {ore} might steady them.', '{n} {ore}, if you have the time. I do not.', 'A spring needs {n} {ore}. A good one needs patience as well.'],
+    { id: 'otto', name: 'Otto Tock', job: 'Clockmaker', lines: ['Every clock I own runs eleven minutes slow. {n} {ore} might steady them.', '{n} {ore}, if you have the time. I do not.', 'A spring needs {n} {ore}. A good one needs patience as well.', 'The cuckoo has gone on strike. It wants {n} {ore}.', 'I dropped a second somewhere. While you look for it, bring {n} {ore}.', 'Tick is working. Tock needs {n} {ore}.'],
       late: [[600, 'My clocks have started agreeing with each other. I do not like it. {n} {ore}.'], [900, 'It is tomorrow in the back room. Bring {n} {ore} and do not touch anything.']] },
-    { id: 'fern', name: 'Fern', job: 'Small, busy', lines: ['Can you get {n} {ore}? It is for a crown. It is not for me. It is for me.', 'I bet you cannot find {n} {ore}. I bet you a button.', 'I need {n} {ore} for a secret. I will tell you the secret if you ask.'],
+    { id: 'fern', name: 'Fern', job: 'Small, busy', lines: ['Can you get {n} {ore}? It is for a crown. It is not for me. It is for me.', 'I bet you cannot find {n} {ore}. I bet you a button.', 'I need {n} {ore} for a secret. I will tell you the secret if you ask.', 'I am opening a shop. It sells {n} {ore}. I do not have any yet.', 'If you bring {n} {ore} you can be in my club. There is one other member. It is me.', 'I dug a hole too. It is this deep. I need {n} {ore} to go in it.'],
       late: [[400, 'I heard the knocking too! Nobody believes me. {n} {ore}?'], [900, 'Now the knocking is coming from the sky. {n} {ore}, quick!']] },
-    { id: 'quill', name: 'Mr. Quill', job: 'Museum keeper', lines: ['The display case has a gap the size of {n} {ore}.', '{n} {ore} for the museum. Labelled, ideally.', 'Visitors keep asking for {ore}. We have one visitor. {n} should do.'],
+    { id: 'quill', name: 'Mr. Quill', job: 'Museum keeper', lines: ['The display case has a gap the size of {n} {ore}.', '{n} {ore} for the museum. Labelled, ideally.', 'Visitors keep asking for {ores}. We have one visitor. {n} should do.', 'I have written the label already. Now I need {n} {ore} to go above it.', 'Somebody dusted the empty shelf. It was me. {n} {ore}, please.', 'A museum is a promise. Mine is short of {n} {ore}.'],
       late: [[300, 'I found your handwriting in a book from before you were born. {n} {ore}, when you can.'], [700, 'The oldest thing in my museum is a note. It says "Keep digging." {n} {ore}, please.']] },
-    { id: 'dot', name: 'Dot', job: 'Engineer', lines: ['Building something loud. Need {n} {ore}.', '{n} {ore} and I will throw in something that goes bang.', 'The last one exploded. The next one needs {n} {ore}.'],
+    { id: 'dot', name: 'Dot', job: 'Engineer', lines: ['Building something loud. Need {n} {ore}.', '{n} {ore} and I will throw in something that goes bang.', 'The last one exploded. The next one needs {n} {ore}.', 'Good news, it works. Bad news, it runs on {ores}. {n} will do.', 'I need {n} {ore} and nobody to ask me why.', 'Stand back. Actually, come here. Bring {n} {ore}.'],
       late: [[500, 'I measured the hole. It is longer than the ground is deep. {n} {ore}, I need to build a longer ruler.']] },
   ];
 
@@ -263,6 +289,9 @@
     B('rich', 'Comfortable', 'Earn 1,000,000 coins in total', (g) => g.stats.earned >= 1e6),
     B('bottom', 'The bottom', 'Reach the last block', (g) => g.endings.size >= 1, 'dawn'),
     B('both', 'Both mornings', 'See both endings', (g) => g.endings.size >= 2),
+    B('hole2', 'Second helping', 'Dig to 100 m in a second hole', (g) => g.loop >= 1 && g.best >= 100),
+    B('hole3', 'A regular', 'Reach 500 m in a third hole', (g) => g.loop >= 2 && g.best >= 500),
+    B('hole5', 'Every morning', 'Reach the bottom of a fifth hole', (g) => g.loop >= 4 && g.best >= 1000),
   ];
   DH.SCARVES = [
     { id: 'coral', name: 'Coral', c: '#ff5a4e', d: '#c93a3a' }, { id: 'moss', name: 'Moss', c: '#6dbb5a', d: '#478a42' }, { id: 'teal', name: 'Teal', c: '#25b5a6', d: '#167e79' },
@@ -274,7 +303,7 @@
   /* ---------- Crews: idle income from depots you have reached ---------- */
   DH.CREW_MAX = 5;
   DH.CREW_HOURS = 8;
-  DH.crewCost = (k, l) => { const v = DH.VALUE[k - 1] * 46 * Math.pow(2.1, l); const m = Math.pow(10, Math.max(0, Math.floor(Math.log10(v)) - 1)); return Math.round(v / m) * m; };
+  DH.crewCost = (k, l) => { const v = DH.VALUE[k - 1] * 46 * Math.pow(1.5, l); const m = Math.pow(10, Math.max(0, Math.floor(Math.log10(v)) - 1)); return Math.round(v / m) * m; };
   DH.crewRate = (k, l) => DH.VALUE[k - 1] * l * 1.1; // coins a minute
 
   /* ---------- Numbers ---------- */

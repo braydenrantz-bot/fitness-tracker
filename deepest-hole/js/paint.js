@@ -16,7 +16,7 @@
   const PAL = BIOMES.map((b) => b.pal);
 
   /* Objects sit in a hollow; everything else that is not empty is part of the soil */
-  const OBJ = new Set([C.BOULDER, C.POT, C.CHEST, C.LAVA]);
+  const OBJ = new Set([C.BOULDER, C.RIB, C.POT, C.CHEST, C.LAVA]);
   const isMass = (P.isMass = (t) => t !== C.EMPTY && !OBJ.has(t) && !DH.isPage(t));
 
   /* ---------- Shapes ---------- */
@@ -193,6 +193,9 @@
     } else if (t === C.CHEST) {
       box(c, X + 0.08 * T, Y + 0.3 * T, 0.84 * T, 0.68 * T, 0.1 * T, '#a5642f'); box(c, X + 0.08 * T, Y + 0.56 * T, 0.84 * T, 0.42 * T, 0.05 * T, '#7c4620'); box(c, X + 0.08 * T, Y + 0.52 * T, 0.84 * T, 0.07 * T, 0, '#4a2612'); for (const k of [0.17, 0.74]) box(c, X + k * T, Y + 0.3 * T, 0.09 * T, 0.68 * T, 0.02 * T, '#ffd23f'); box(c, X + 0.41 * T, Y + 0.46 * T, 0.18 * T, 0.22 * T, 0.04 * T, '#ffd23f'); dot(c, X + 0.5 * T, Y + 0.56 * T, 0.035 * T, '#4a2612');
     } else if (t === C.BOULDER) P.boulder(c, X + T / 2, Y + T / 2, T, L, x, y);
+  };
+  P.rib = function (c, x, y, k) { // a loose rib, hanging point down. 1 unit is one block
+    const b = k & 1 ? 0.08 : -0.08; for (const [w, col] of [[0.2, '#8d8266'], [0, '#f6eed8']]) { c.beginPath(); c.moveTo(x - 0.2 - w * 0.2, y); c.quadraticCurveTo(x - 0.22 + b - w * 0.2, y + 0.5, x + b, y + 0.95 + w * 0.2); c.quadraticCurveTo(x + 0.22 + b + w * 0.2, y + 0.45, x + 0.2 + w * 0.2, y); c.closePath(); c.fillStyle = col; c.fill(); } line(c, [x - 0.08, y + 0.1, x - 0.06 + b, y + 0.55], 0.05, '#ffffff'); line(c, [x - 0.2, y + 0.06, x + 0.2, y + 0.06], 0.09, '#c2b595');
   };
   P.boulder = function (c, x, y, T, L, a, b) {
     const p = PAL[L], base = L === 0 ? '#9a929c' : L === 9 ? '#c79bd0' : mix(p.hard, p.rim, 0.25), h = (k) => hash(a, b, 60 + k), pts = [];

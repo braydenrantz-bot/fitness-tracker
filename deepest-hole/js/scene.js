@@ -116,9 +116,10 @@
 
   /* ---------- Things that move in the ground ---------- */
   S.pressHead = function (c, len, shake, t) { // hangs from the block above; 0,0 is that block's lower edge centre
-    const x = shake ? sin(t * 70) * 0.02 : 0;
+    const x = shake ? sin(t * 70) * 0.03 : 0; if (shake) len += 0.2;
     if (len > 0.02) { box(c, x - 0.13, -0.05, 0.26, len, 0, '#8fa89a'); box(c, x + 0.03, -0.05, 0.1, len, 0, '#5f7d6b'); }
-    box(c, x - 0.46, len - 0.12, 0.92, 0.3, 0.05, '#cf9d47'); box(c, x - 0.46, len + 0.06, 0.92, 0.12, 0.04, '#7f5723');
+    box(c, x - 0.46, len - 0.12, 0.92, 0.3, 0.05, '#cf9d47'); box(c, x - 0.46, len + 0.06, 0.92, 0.12, 0.04, shake && sin(t * 26) > -0.2 ? '#ff5a4e' : '#7f5723');
+    if (shake) for (let k = 0; k < 4; k++) { const f = (t * 2.4 + k / 4) % 1; c.globalAlpha = (1 - f) * 0.7; dot(c, (k & 1 ? 0.45 : -0.45) * (1 + f * 0.5), len - 0.05 - f * 0.15, 0.05 + f * 0.11, '#f4eef4'); c.globalAlpha = 1; }
     for (let k = 0; k < 5; k++) poly(c, [x - 0.44 + k * 0.176, len + 0.17, x - 0.264 + k * 0.176, len + 0.17, x - 0.352 + k * 0.176, len + 0.27], '#d5dee6');
   };
   S.bomb = function (c, t, left) {
@@ -271,6 +272,7 @@
     { id: 'evening', a: '#51408f', b: '#d8667f', c: '#ffbe85', h: ['#a35c8a', '#76467d', '#4f3468'], sun: '#ffe2a0', sx: 0.2, sy: 0.72, cloud: '#ff9f94', tint: '#7a3f86', k: 0.3, star: 0.35, lit: 1 },
     { id: 'night', a: '#0f1236', b: '#272a68', c: '#53468f', h: ['#36366f', '#282858', '#1c1c42'], sun: '#fdf3cf', sx: 0.76, sy: 0.24, cloud: '#3a3b78', tint: '#1c1d55', k: 0.56, star: 1, lit: 1 },
   ];
+  SKY.push({ ...SKY[3], id: 'last', one: 1 }); // last night: one window lit
   S.SKY = SKY;
   S.skyIndex = (trips) => (((trips | 0) % 4) + 4) % 4;
   S.sky = function (c, w, h, hz, T, i, t, px) { // screen pixels; hz = the horizon
@@ -284,7 +286,7 @@
   /* Static street from x = 14 to 48, painted once per time of day. Origin at column 14, ground at y = 9 */
   S.STREET = { x0: 14, w: 34, h: 9 };
   S.street = function (c, i) {
-    const s = SKY[i], k = (h) => (s.k ? mix(h, s.tint, s.k) : h), win = s.lit ? '#ffe08a' : k('#bfe6f2');
+    const s = SKY[i], k = (h) => (s.k ? mix(h, s.tint, s.k) : h), dim = '#2b2c5e', win = s.one ? dim : s.lit ? '#ffe08a' : k('#bfe6f2');
     const X = (x) => x - 14, Y = 9;
     const house = (x, w, h, wall, roof, roofD, o = {}) => {
       const a = X(x); box(c, a, Y - h, w, h, 0.03, k(wall)); box(c, a + w * 0.8, Y - h, w * 0.2, h, 0, rgba('#2a1433', 0.13));
@@ -292,7 +294,7 @@
       const e = 0.3, rh = o.rh || w * 0.42; poly(c, [a - e, Y - h + 0.04, a + w / 2, Y - h - rh, a + w + e, Y - h + 0.04], k(roof)); poly(c, [a + w / 2, Y - h - rh, a + w + e, Y - h + 0.04, a + w * 0.62, Y - h + 0.04], k(roofD));
       c.lineCap = 'butt'; for (let j = 1; j < 4; j++) { const f = j / 4; line(c, [a + w / 2 - (w / 2 + e) * f, Y - h - rh * (1 - f) + 0.03, a + w / 2 + (w / 2 + e) * f, Y - h - rh * (1 - f) + 0.03], 0.03, rgba('#2a1433', 0.12)); }
       if (o.door !== undefined) { const d = a + o.door; path(c, (q) => { q.moveTo(d - 0.28, Y); q.lineTo(d - 0.28, Y - 0.72); q.bezierCurveTo(d - 0.28, Y - 1.08, d + 0.28, Y - 1.08, d + 0.28, Y - 0.72); q.lineTo(d + 0.28, Y); }, k(o.doorCol || '#7c4a5e')); dot(c, d + 0.17, Y - 0.45, 0.035, '#ffd23f'); }
-      (o.win || []).forEach(([wx, wy]) => { box(c, a + wx - 0.24, Y - wy - 0.24, 0.48, 0.48, 0.05, k('#fff4e4')); box(c, a + wx - 0.19, Y - wy - 0.19, 0.38, 0.38, 0.02, win); line(c, [a + wx, Y - wy - 0.19, a + wx, Y - wy + 0.19], 0.035, k('#fff4e4')); line(c, [a + wx - 0.19, Y - wy, a + wx + 0.19, Y - wy], 0.035, k('#fff4e4')); });
+      (o.win || []).forEach(([wx, wy]) => { box(c, a + wx - 0.24, Y - wy - 0.24, 0.48, 0.48, 0.05, k('#fff4e4')); box(c, a + wx - 0.19, Y - wy - 0.19, 0.38, 0.38, 0.02, o.awake && s.one ? '#ffe08a' : win); line(c, [a + wx, Y - wy - 0.19, a + wx, Y - wy + 0.19], 0.035, k('#fff4e4')); line(c, [a + wx - 0.19, Y - wy, a + wx + 0.19, Y - wy], 0.035, k('#fff4e4')); });
     };
     const tree = (x, r, h, col) => { const a = X(x); box(c, a - 0.08, Y - h, 0.16, h, 0, k('#8a5a48')); dot(c, a, Y - h - r * 0.4, r, k(col)); dot(c, a - r * 0.7, Y - h, r * 0.7, k(col)); dot(c, a + r * 0.7, Y - h + 0.05, r * 0.72, k(mix(col, '#2a1433', 0.16))); dot(c, a - r * 0.25, Y - h - r * 0.6, r * 0.4, k(mix(col, '#ffffff', 0.25))); };
     const sign = (x, y, w, txt, bg, fg, size) => { box(c, X(x), Y - y, w, 0.42, 0.06, k(bg)); say(c, txt, X(x) + w / 2, Y - y + 0.225, size || 0.26, k(fg), S.TITLE); };
@@ -301,13 +303,13 @@
     tree(20.6, 0.62, 1.2, '#5fae6a'); tree(21.6, 0.85, 1.9, '#7fbf6a');
     // Pip's garden and cottage
     for (let j = 0; j < 6; j++) { const a = X(22.15 + j * 0.42); box(c, a, Y - 0.55, 0.1, 0.55, 0.03, k('#fffaf0')); poly(c, [a, Y - 0.54, a + 0.05, Y - 0.64, a + 0.1, Y - 0.54], k('#fffaf0')); } box(c, X(22.1), Y - 0.42, 2.4, 0.07, 0, k('#fffaf0')); box(c, X(22.1), Y - 0.2, 2.4, 0.07, 0, k('#fffaf0'));
-    house(24.7, 3.0, 1.72, '#a9dfc6', '#5463c6', '#3f4ba3', { door: 2.3, win: [[0.8, 0.95]], chim: 1, rh: 1.35, doorCol: '#e0567f' }); dot(c, X(26.2), Y - 2.28, 0.2, k('#fff4e4')); dot(c, X(26.2), Y - 2.28, 0.14, win); box(c, X(26.68), Y - 0.09, 0.7, 0.09, 0.02, k('#c9b2a6'));
+    house(24.7, 3.0, 1.72, '#a9dfc6', '#5463c6', '#3f4ba3', { door: 2.3, win: [[0.8, 0.95]], chim: 1, rh: 1.35, doorCol: '#e0567f', awake: 1 }); dot(c, X(26.2), Y - 2.28, 0.2, k('#fff4e4')); dot(c, X(26.2), Y - 2.28, 0.14, win); box(c, X(26.68), Y - 0.09, 0.7, 0.09, 0.02, k('#c9b2a6'));
     for (let j = 0; j < 5; j++) { dot(c, X(24.86) + j * 0.24, Y - 0.12, 0.13, k('#6fbf5a')); dot(c, X(24.88) + j * 0.24, Y - 0.2, 0.06, k(['#ff8f9c', '#ffd23f', '#ffffff'][j % 3])); }
     // cart and lamp post to the right of the hole
     box(c, X(33.95), Y - 2.3, 0.09, 2.3, 0, k('#4a2c52')); poly(c, [X(33.78), Y - 2.3, X(34.21), Y - 2.3, X(34.14), Y - 2.72, X(33.85), Y - 2.72], s.lit ? '#ffe08a' : k('#fff0c9')); poly(c, [X(33.72), Y - 2.7, X(33.995), Y - 2.94, X(34.27), Y - 2.7], k('#4a2c52'));
     // Quill's museum, Otto's clocks, Dot's workshop
     house(35.3, 4.2, 2.3, '#cfc3e6', '#8a6fb8', '#6a5296', { door: 2.1, win: [[0.8, 1.15], [3.4, 1.15]], rh: 1.15, doorCol: '#4a2c52' }); for (const x of [35.5, 36.6, 38.0, 39.1]) box(c, X(x), Y - 2.25, 0.18, 2.25, 0, k('#f3eefb')); sign(36.2, 2.85, 2.4, 'MUSEUM', '#fff4e4', '#4a2c52'); tree(40.4, 0.7, 1.4, '#5fae6a');
-    house(41.3, 2.7, 2.7, '#ffd0c0', '#3aa598', '#247f78', { door: 1.35, win: [], rh: 1.5 }); dot(c, X(42.65), Y - 2.05, 0.46, k('#4a2c52')); dot(c, X(42.65), Y - 2.05, 0.39, s.lit ? '#fff0c0' : k('#fffaf0')); line(c, [X(42.65), Y - 2.05, X(42.65), Y - 2.32], 0.05, '#3a2a48'); line(c, [X(42.65), Y - 2.05, X(42.85), Y - 1.95], 0.05, '#3a2a48');
+    house(41.3, 2.7, 2.7, '#ffd0c0', '#3aa598', '#247f78', { door: 1.35, win: [], rh: 1.5 }); dot(c, X(42.65), Y - 2.05, 0.46, k('#4a2c52')); dot(c, X(42.65), Y - 2.05, 0.39, s.one ? dim : s.lit ? '#fff0c0' : k('#fffaf0')); line(c, [X(42.65), Y - 2.05, X(42.65), Y - 2.32], 0.05, '#3a2a48'); line(c, [X(42.65), Y - 2.05, X(42.85), Y - 1.95], 0.05, '#3a2a48');
     house(44.8, 3, 1.6, '#e6e2ea', '#ffb52e', '#d98a1a', { door: 0.7, win: [[2.1, 0.9]], rh: 0.9 }); line(c, [X(47.1), Y - 1.9, X(47.1), Y - 3.4], 0.05, k('#4a2c52')); poly(c, [X(47.1), Y - 3.4, X(47.7), Y - 3.22, X(47.1), Y - 3.04], k('#ff5a4e'));
   };
   /* The parts of the garden that move, in world columns with ground at y = 0 */

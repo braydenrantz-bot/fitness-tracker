@@ -83,7 +83,7 @@
       switch (e.type) {
         case 'break': {
           this.touch(e.x, e.y);
-          const L = g.world.skin(clamp(e.x, 0, W - 1), clamp(e.y, 0, H - 1)), p = PAL[L], cols = e.t === C.ICE ? ['#d9f5ff', '#8fd0ee', '#fff'] : e.t === C.HARD || e.t === C.BOULDER ? [p.hard, p.hard2, p.rim] : e.t === C.OBSIDIAN ? ['#6b5a80', '#3a2c4a', '#c9b8e6'] : e.t === C.POT ? ['#e98458', '#ffe0bd', '#a84831'] : e.t === C.CHEST ? ['#a5642f', '#ffd23f', '#7c4620'] : [p.base, p.light, p.dark];
+          const L = g.world.skin(clamp(e.x, 0, W - 1), clamp(e.y, 0, H - 1)), p = PAL[L], cols = e.t === C.ICE ? ['#d9f5ff', '#8fd0ee', '#fff'] : e.t === C.HARD || e.t === C.BOULDER || e.t === C.RIB ? [p.hard, p.hard2, p.rim] : e.t === C.OBSIDIAN ? ['#6b5a80', '#3a2c4a', '#c9b8e6'] : e.t === C.POT ? ['#e98458', '#ffe0bd', '#a84831'] : e.t === C.CHEST ? ['#a5642f', '#ffd23f', '#7c4620'] : [p.base, p.light, p.dark];
           this.burst(e.by === 'drill' ? 7 : 5, x, y, () => { const a = rnd(0, TAU), v = rnd(1, 4.2); return { x: x + rnd(-0.3, 0.3), y: y + rnd(-0.3, 0.3), vx: Math.cos(a) * v, vy: Math.sin(a) * v - 1.5 * grav, g: 15 * grav, life: rnd(0.35, 0.7), r: rnd(0.05, 0.12), col: cols[(Math.random() * cols.length) | 0], k: 'chip' }; });
           break;
         }
@@ -117,7 +117,7 @@
         case 'refill': this.ring(g.p.px + 0.5, g.p.py + 0.5, 1.8, '#ffe08a', 0.6); this.float('Lantern full', g.p.px + 0.5, g.p.py - 0.45, '#fff0a8', 0.42); break;
         case 'rush': this.kick(0.4); this.ring(g.p.px + 0.5, g.p.py + 0.5, 3, '#ffe14d', 0.5); this.flash(g.p.px + 0.5, g.p.py + 0.5, 6, '#ffb52e', 0.5); break;
         case 'home': this.wipeDeep(); this.haul = []; e.sum.items.slice(-4).forEach((i) => { for (let k = 0; k < Math.min(4, i.n) && this.haul.length < 10; k++) this.haul.push(i.ore); }); this.dust(CX + 0.5, 0, 6); break;
-        case 'bottom': this.touch(e.x, e.y); this.flash(x, y, 14, '#fffaf0', 1.6); this.kick(1); this.end = { x: e.x, t: 0, kind: null, beat: 0, sky: 3 }; break;
+        case 'bottom': this.touch(e.x, e.y); this.flash(x, y, 14, '#fffaf0', 1.6); this.kick(1); this.end = { x: e.x, t: 0, kind: null, beat: 0, sky: 4 }; break;
         default:
       }
     }
@@ -148,7 +148,7 @@
       const grav = DH.gravityAt(p.y), vw = w / T;
       let tx = pos.x, ty = pos.y + (g.mode === 'dive' ? 0.9 * grav + (p.dir === 3 ? 0.7 : p.dir === 1 ? -0.7 : 0) : 0);
       if (home) { tx = CX - 0.1; ty = -1.55; }
-      if (this.end) { tx = pos.x; ty = H + 1.35; }
+      if (this.end) { tx = pos.x + (vw < 14 ? 1.9 : 0); ty = H + 1.35; }
       if (w - (this.inset.l + this.inset.r) * d < (W + 1) * T && !home) tx = clamp(tx, fx / T - 0.6, W + 0.6 - (w - fx) / T);
       const k = this.snap ? 1 : 1 - Math.exp(-dt * (g.mode === 'travel' ? 14 : this.end ? 2.2 : home ? 5 : 7 + (p.falling ? 6 : 0)));
       const oldY = cam.y;
@@ -164,7 +164,7 @@
       this.ox = ox; this.oy = oy;
 
       // the ending turns the world over
-      if (this.end) { this.end.t += dt; this.rot = Math.PI * smooth((this.end.t - 1.1) / 3); }
+      if (this.end) { this.end.t += dt; this.rot = this.opt.calm ? (this.end.t > 1.1 ? Math.PI : 0) : Math.PI * smooth((this.end.t - 1.1) / 3); }
       const spin = this.rot > 0.0005, R = spin ? Math.hypot(w, h) / 2 / T + 1 : 0;
       const x0 = spin ? Math.floor(cam.x - R) : Math.floor(-ox / T), x1 = spin ? Math.ceil(cam.x + R) : Math.ceil((w - ox) / T), y0 = spin ? Math.floor(cam.y - R) : Math.floor(-oy / T), y1 = spin ? Math.ceil(cam.y + R) : Math.ceil((h - oy) / T);
       this.box = { x0, x1, y0, y1 };
@@ -272,8 +272,9 @@
     movers(c, g, x0, y0, x1, y1) {
       const w = g.world, t = this.t;
       for (let y = Math.max(0, y0); y < Math.min(H, y1); y++) for (let x = Math.max(0, x0); x < Math.min(W, x1); x++) {
-        const k = w.cells[y * W + x]; if (k < C.BOULDER || k > C.STATUE_L) continue;
+        const k = w.cells[y * W + x]; if ((k < C.BOULDER || k > C.STATUE_L) && k !== C.RIB) continue;
         if (k === C.BOULDER) { const wob = g.wobble.has(y * W + x) ? Math.sin(t * 55) * 0.05 : 0; P.boulder(c, x + 0.5 + wob, y + 0.5, 1, DH.layerOf(y), x, y); }
+        else if (k === C.RIB) P.rib(c, x + 0.5 + (g.wobble.has(y * W + x) ? Math.sin(t * 60) * 0.07 : 0), y, x);
         else if (k === C.LAVA) {
           this.hot.push([x + 0.5, y + 0.5, '#ff8a3c', 1.7]); const top = w.get(x, y - 1) !== C.LAVA; c.fillStyle = '#ff5a24'; c.fillRect(x - 0.005, y + (top ? 0.14 : 0), 1.01, top ? 0.87 : 1.01);
           c.fillStyle = '#ff8a2e'; for (let j = 0; j < 2; j++) { const q = (t * 0.3 + hash(x, y, j)) % 1; c.globalAlpha = 1 - q; dot(c, x + 0.2 + hash(x, y, j + 4) * 0.6, y + 0.8 - q * 0.5, 0.08 + q * 0.09, '#ffb04a'); } c.globalAlpha = 1;
@@ -285,7 +286,7 @@
           if (s && s.aim) { let n = x + f; while (n > x0 && n < x1 && w.get(n, y) === C.EMPTY) n += f; c.globalAlpha = 0.3 + s.aim * 0.7; c.fillStyle = '#ff5a4e'; const a = Math.min(x + 0.5 + f * 0.5, n + (f < 0 ? 1 : 0)), b = Math.max(x + 0.5 + f * 0.5, n + (f < 0 ? 1 : 0)); c.fillRect(a, y + 0.47, b - a, 0.03 + s.aim * 0.05); c.globalAlpha = 1; this.hot.push([x + 0.5, y + 0.5, '#ff5a4e', 1.2]); }
         }
       }
-      g.fallers.forEach((f) => { P.boulder(c, f.x + 0.5, f.y + 0.5, 1, DH.layerOf(clamp(Math.round(f.y), 0, H - 1)), f.x, 7); });
+      g.fallers.forEach((f) => { if (f.rib) P.rib(c, f.x + 0.5, f.y, f.x); else P.boulder(c, f.x + 0.5, f.y + 0.5, 1, DH.layerOf(clamp(Math.round(f.y), 0, H - 1)), f.x, 7); });
     }
     cracks(c, g) {
       const draw = (x, y, k) => { c.lineCap = 'round'; c.lineJoin = 'round'; for (let i = 0; i < 5; i++) { const a = i * 1.256 + hash(x, y, i) * 0.9, n = (0.12 + 0.42 * k) * (0.7 + hash(x, y, i + 9) * 0.5), m = a + (hash(x, y, i + 20) - 0.5) * 1.1; line(c, [x + 0.5, y + 0.5, x + 0.5 + Math.cos(a) * n * 0.55, y + 0.5 + Math.sin(a) * n * 0.55, x + 0.5 + Math.cos(m) * n, y + 0.5 + Math.sin(m) * n], 0.02 + 0.035 * k, 'rgba(24,10,28,.72)'); } };

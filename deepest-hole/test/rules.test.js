@@ -70,7 +70,7 @@ test('the hatch stays shut until the page is found', () => {
   const p = g.world.pagePos[0]; g.breakCell(p.x, p.y, 'drill'); assert.ok(g.pages.has(0)); assert.equal(g.world.get(CX, LAYER), C.EMPTY); assert.ok(types(g).includes('hatch'));
 });
 test('a page found before its depot opens the hatch on arrival', () => {
-  const g = make(); const p = g.world.pagePos[0]; g.dive(); g.breakCell(p.x, p.y, 'drill'); assert.equal(g.world.get(CX, LAYER), C.HATCH); g.atDepot(1); assert.equal(g.world.get(CX, LAYER), C.EMPTY);
+  const g = make(); const p = g.world.pagePos[0]; g.dive(); g.breakCell(p.x, p.y, 'drill'); assert.equal(g.world.get(CX, LAYER), C.HATCH); g.atDepot(1); assert.equal(g.world.get(CX, LAYER), C.HATCH, 'a moment to look round'); put(g, CX, LAYER - 1); until(g, () => g.world.get(CX, LAYER) === C.EMPTY);
 });
 
 test('the dark takes part of the bag, and the sack gives it back', () => {
@@ -149,4 +149,13 @@ test('content: three relics a layer, ten pages, no empty or doubled text', () =>
   const names = [...DH.RELICS, ...DH.ORES, ...DH.BADGES, ...DH.SCARVES].map((r) => r.name); assert.ok(names.every(Boolean)); assert.equal(new Set(DH.RELICS.map((r) => r.name)).size, 30); assert.equal(new Set(DH.BADGES.map((b) => b.id)).size, DH.BADGES.length);
   DH.BADGES.forEach((b) => { if (b.scarf) assert.ok(DH.SCARVES.some((s) => s.id === b.scarf), b.id); });
   const g = make(); DH.PAGES.forEach((p, i) => { const t = p.text(g.stats); assert.ok(Array.isArray(t) && t.length && t.every((l) => typeof l === 'string' && l && !/undefined|NaN/.test(l)), 'page ' + i); });
+});
+
+test('a loose rib drops once somebody is under it, and shatters', () => {
+  const g = make(); reach(g, 3); put(g, 20, 340); for (let y = 336; y <= 340; y++) g.world.set(20, y, C.EMPTY); g.world.set(20, 341, C.HARD); g.world.set(20, 336, C.RIB); g.world.set(20, 335, C.HARD);
+  assert.ok(until(g, () => g.world.get(20, 336) !== C.RIB, {}, 3)); run(g, 2); assert.ok(types(g).includes('hurt')); assert.equal(g.fallers.length, 0); for (let y = 336; y <= 340; y++) assert.equal(g.world.get(20, y), C.EMPTY);
+});
+
+test('a twist changes the hole, and is saved', () => {
+  const g = make(); g.newLoop(5, 'small'); assert.equal(g.cap(), Math.ceil(g.val('bag') / 2)); const h = make(); assert.ok(h.load(JSON.parse(JSON.stringify(g.serialize()))) !== false); assert.equal(h.twist, 'small');
 });

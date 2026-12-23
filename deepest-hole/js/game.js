@@ -30,7 +30,7 @@
       this.seed = Number.isFinite(seed) ? seed | 0 : (this.rand() * 2147483647) | 0;
       this.world = new DH.World(this.seed);
       Object.assign(this, {
-        coins: 0, best: 0, paidDepth: 0, up: {}, pages: new Set(), depots: 0, bombs: 0, jars: 0,
+        twist: 'plain', coins: 0, best: 0, paidDepth: 0, up: {}, pages: new Set(), depots: 0, bombs: 0, jars: 0,
         orders: [], swaps: 0, crew: {}, crewAt: this.now(), sack: null, known: new Set(), pageText: {}, holeTrips: 0, last: null, lastOut: null, rescued: null,
       });
       DH.UPGRADES.forEach((u) => { this.up[u.id] = 0; });
@@ -41,7 +41,7 @@
       this.mode = 'home';
       this.t = 0;
     }
-    newLoop(seed) { this.loop++; this.newHole(seed); }
+    newLoop(seed, twist) { this.loop++; this.newHole(seed); this.twist = DH.TWISTS.some((t) => t.id === twist) ? twist : 'plain'; this.light = this.maxLight(); }
     newPlayer(x, y) { return { x, y, px: x, py: y, tx: x, ty: y, t: 0, moving: false, falling: false, dir: 3, face: 1, run: 0, dig: null, hit: null }; }
 
     resetTrip() {
@@ -49,12 +49,12 @@
         bag: {}, bagN: 0, light: this.maxLight(), rushT: 0, rushN: 0, streak: 0, streakT: 0, iT: 0, dust: 0,
         trip: { refills: new Set(), top: 0, under: false, coins0: this.coins, ores: 0, layer: 0 },
         critters: [], clouds: [], fuses: [], live: [], chain: [], fallers: [], wobble: new Map(), darts: [], statues: new Map(), dmg: new Map(),
-        scanT: 0, lavaT: 0, pathT: 0, homeDist: 0, bumpT: 0, badgeT: 0, warnT: 0, knocks: 0, travel: null, outT: 0,
+        scanT: 0, lavaT: 0, pathT: 0, homeDist: 0, bumpT: 0, badgeT: 0, warnT: 0, knocks: 0, travel: null, outT: 0, hatchT: 0, inDepot: 0,
       });
       if (this.rush === undefined) this.rush = 0;
       this.world.spawns.forEach((s, i) => {
         const k = DH.CRITTERS[s.layer];
-        this.critters.push({ i, kind: s.kind, layer: s.layer, x: s.x, y: s.y, ox: s.x, oy: s.y, dir: i & 1 ? 1 : -1, hp: DH.hardness(s.y) * 0.8, full: DH.hardness(s.y) * 0.8, spd: k.spd, dmg: k.dmg, t: i * 0.7, dead: false });
+        this.critters.push({ i, kind: s.kind, layer: s.layer, x: s.x, y: s.y, ox: s.x, oy: s.y, dir: i & 1 ? 1 : -1, hp: DH.hardness(s.y) * 0.8, full: DH.hardness(s.y) * 0.8, spd: k.spd * (this.twist === 'wild' ? 2 : 1), dmg: k.dmg, t: i * 0.7, dead: false });
       });
     }
     emit(type, d) { this.events.push(Object.assign({ type }, d)); }
@@ -64,9 +64,11 @@
     has(set) { let a = 0; DH.SETS.forEach((s, L) => { if (s.id === set && this.setDone(L)) a += s.amt; }); return a; }
     setDone(L) { return this.relics.has(L * 3) && this.relics.has(L * 3 + 1) && this.relics.has(L * 3 + 2); }
     maxLight() { return Math.round(this.val('lantern') * (1 + this.has('light'))); }
-    cap() { return this.val('bag'); }
+    cap() { return this.twist === 'small' ? Math.ceil(this.val('bag') / 2) : this.val('bag'); }
+    extra() { return DH.TWISTS.find((t) => t.id === this.twist).ore || 1; }
     power() { return this.val('drill') * (1 + this.has('pow')) * (1 + 0.2 * this.loop) * (this.rushT > 0 ? 4 : 1); }
-    oreValue(i) { return Math.round(DH.oreValue(i) * (1 + this.has('val')) * (1 + 0.5 * this.loop)); }
+    oreValue(i) { return Math.round(DH.oreValue(i) * (1 + this.has('val')) * (1 + 0.5 * this.loop) * this.extra()); }
+    orderPay(o) { return Math.round(o.pay * (1 + this.has('orders')) * (1 + 0.5 * this.loop) * this.extra()); }
     bagValue() { let v = 0; for (const i in this.bag) v += this.bag[i] * this.oreValue(+i); return v; }
     radius() { const k = clamp(this.light / this.maxLight(), 0, 1); return DH.lightRadius(this.up.lantern) * (0.62 + 0.38 * Math.sqrt(k)); }
     bombCap() { return 3 + this.up.belt; }
@@ -113,7 +115,6 @@
         this.mode = 'travel';
         const y = depot * LAYER - 1;
         this.travel = { kind: 'lift', t: 0, dur: clamp(0.7 + y / 330, 0.9, 2.6), y0: -1, y1: y, depot };
-        this.trip.refills.add(depot);
         this.emit('lift', { depot });
       } else {
         this.p = this.newPlayer(CX, -1);
@@ -196,7 +197,7 @@
       this.orders.forEach((o) => {
         if (o.got < o.need || o.done) return;
         o.done = true;
-        const pay = Math.round(o.pay * (1 + this.has('orders')));
+        const pay = this.orderPay(o);
         this.earn(pay); this.stats.orders++;
         if (o.gift === 'bomb') this.bombs = Math.min(this.bombCap(), this.bombs + 1);
         if (o.gift === 'jar') this.jars = Math.min(this.jarCap(), this.jars + 1);
@@ -251,21 +252,25 @@
     /* ---------- Orders ---------- */
     fillOrders() {
       if (this.stats.trips < 2 && !this.loop) return;
-      this.orders = this.orders.filter((o) => !o.done);
+      const top = this.bestLayer(); // a deeper layer clears out stale requests nobody has started on
+      this.orders = this.orders.filter((o) => !o.done && (o.got > 0 || !(o.top < top)));
       while (this.orders.length < 3) this.orders.push(this.newOrder());
     }
     newOrder() {
       const busy = new Set(this.orders.map((o) => o.who)), free = DH.FOLK.filter((f) => !busy.has(f.id));
-      const f = free[(this.rand() * free.length) | 0], top = this.bestLayer(), r = this.rand();
+      // the lines that matter to the story are each shown once, as soon as their depth is reached
+      let tale = null; for (const q of free) for (const l of q.late) if (!tale && this.best >= l[0] && !this.tips.has('late-' + q.id + l[0])) tale = { f: q, l };
+      const f = tale ? tale.f : free[(this.rand() * free.length) | 0], top = this.bestLayer(), r = this.rand();
       const L = top === 0 ? 0 : r < 0.6 ? top : r < 0.92 ? top - 1 : Math.max(0, top - 2);
       const q = this.rand(), deep = this.best - L * LAYER;
       const tier = q < 0.6 || deep < 25 ? 0 : q < 0.93 || deep < 45 ? 1 : 2;
-      const ore = L * 3 + tier, bag = this.cap();
-      const need = tier === 0 ? Math.round(5 + this.rand() * 4 + bag * 0.12) : tier === 1 ? Math.round(3 + this.rand() * 2 + bag * 0.05) : 1 + ((this.rand() * 2) | 0);
-      const late = f.late.filter((l) => this.best >= l[0]);
-      const line = late.length && this.rand() < 0.45 ? late[(this.rand() * late.length) | 0][1] : f.lines[(this.rand() * f.lines.length) | 0];
+      let ore = L * 3 + tier; const taken = new Set(this.orders.map((o) => o.ore)); for (let k = 0; k < 2 && taken.has(ore); k++) ore = L * 3 + ((ore + 1) % 3); // never the same stone twice
+      const bag = this.cap();
+      const need = ore % 3 === 0 ? Math.round(5 + this.rand() * 4 + bag * 0.12) : ore % 3 === 1 ? Math.round(3 + this.rand() * 2 + bag * 0.05) : 1 + ((this.rand() * 2) | 0);
+      if (tale) this.tips.add('late-' + f.id + tale.l[0]);
+      const line = tale ? tale.l[1] : f.lines[(this.rand() * f.lines.length) | 0];
       const g = this.rand();
-      return { who: f.id, line, ore, need, got: 0, pay: Math.round(DH.oreValue(ore) * need * 2.4), gift: this.best < 60 ? null : g < 0.28 ? 'bomb' : g < 0.45 ? 'jar' : null, done: false };
+      return { who: f.id, line, ore, need, top, got: 0, pay: Math.round(DH.oreValue(ore) * need * 2.4), gift: this.best < 60 ? null : g < 0.28 ? 'bomb' : g < 0.45 ? 'jar' : null, done: false };
     }
     swapOrder(i) {
       if (this.swaps < 1 || !this.orders[i]) return false;
@@ -323,9 +328,11 @@
       // the lamp
       const safe = p.y < 0 || this.depotAt(p.x, p.y);
       if (!safe && this.rushT <= 0) {
-        const b = BIOMES[DH.layerOf(p.y)], drain = b.id === 'frost' && this.has('warm') ? 1 : b.drain;
+        const b = BIOMES[DH.layerOf(p.y)], drain = b.drain;
         this.light -= dt * drain * (p.dig || p.hit ? 1 : p.moving ? 0.6 : 0.25);
       }
+      if (safe && this.light < 0) this.light = 0;
+      if (this.hatchT > 0) { this.hatchT -= dt; if (this.hatchT <= 0) this.openHatch(this.hatchK); }
       this.pathT -= dt;
       if (this.pathT <= 0) { this.pathT = 0.5; this.homeDist = safe ? 0 : this.pathHome(); }
       if (this.light <= 0 && !safe) { this.light = 0; this.blackout(); return; }
@@ -367,7 +374,7 @@
         if (this.open(nx, ny)) {
           p.dig = null;
           const up = DY[want] === -g;
-          if (up && ny >= 0 && !this.held(nx, ny)) { p.run = 0; break; }
+          if (up && ny >= 0 && !this.held(nx, ny)) { p.run = 0; if (this.bumpT <= 0) { this.bumpT = 0.6; this.emit('slip', { x: nx, y: ny }); } break; }
           if (ny < 0 && up && p.y < 0) { p.run = 0; break; }
           p.run = p.lastDir === want ? p.run + 1 : 1; p.lastDir = want;
           const s = this.val('claws') * (this.rushT > 0 ? 1.5 : 1), r = Math.min(p.run - 1, 14);
@@ -389,7 +396,7 @@
       if (t === C.HATCH) {
         p.dig = null;
         const k = y / LAYER;
-        if (this.pages.has(k - 1)) { this.openHatch(k); return 0; }
+        if (this.pages.has(k - 1)) { if (this.hatchT <= 0) this.openHatch(k); return 0; }
         if (this.bumpT <= 0) { this.known.add(k - 1); this.emit('locked', { k, x, y }); }
         this.bumpT = 1.2; return 0;
       }
@@ -427,7 +434,8 @@
       if (this.lastG !== undefined && this.lastG !== DH.gravityAt(y)) this.emit('flip', { g: DH.gravityAt(y) });
       this.lastG = DH.gravityAt(y);
       const k = this.depotAt(x, y);
-      if (k) this.atDepot(k);
+      if (k && k === this.inDepot) { if (this.up.tube && (this.bagN || this.dust)) this.sell(false); } else if (k) this.atDepot(k);
+      this.inDepot = k;
       if (this.sack && Math.abs(this.sack.x - x) <= 1 && Math.abs(this.sack.y - y) <= 1) { const v = this.sack.v; this.sack = null; this.earn(v); this.stats.sacks++; this.emit('sack', { v, x, y }); }
     }
     atDepot(k) {
@@ -439,13 +447,12 @@
         this.earn(found);
         this.depots = k;
         this.emit('depot', { k, first: true });
-        if (this.pages.has(k - 1)) this.openHatch(k);
+        if (this.pages.has(k - 1)) { if (this.mode === 'dive') { this.hatchT = 1.7; this.hatchK = k; } else this.openHatch(k); } // a moment to look round before the floor goes
       }
       if (this.up.tube && (this.bagN || this.dust)) this.sell(false);
       if (!this.trip.refills.has(k)) {
-        this.trip.refills.add(k);
-        if (this.light < this.maxLight() - 0.5) { this.light = this.maxLight(); this.emit('refill', { k }); }
-      }
+        if (this.twist !== 'dim' && this.light < this.maxLight() - 0.5) { this.trip.refills.add(k); this.light = this.maxLight(); this.emit('refill', { k }); }
+      } else if (this.light < this.maxLight() * 0.7) this.emit('noRefill', { k });
     }
     openHatch(k) { if (k <= 9 && this.world.get(CX, k * LAYER) === C.HATCH) { this.world.set(CX, k * LAYER, C.EMPTY); this.emit('hatch', { k }); } }
 
@@ -461,7 +468,7 @@
       const v = DH.VALUE[DH.layerOf(y)] * (1 + 0.5 * this.loop), scale = this.maxLight();
       if (DH.isOre(t)) this.gotOre(t - C.ORE, x, y);
       else if (DH.isRelic(t)) { const id = t - C.RELIC; this.relics.add(id); this.stats.relics = this.relics.size; this.emit('relic', { id, x, y, set: this.setDone((id / 3) | 0) }); this.checkBadges(); }
-      else if (DH.isPage(t)) { const id = t - C.PAGE; this.pages.add(id); this.pageText[id] = DH.PAGES[id].text(this.stats); this.emit('page', { id, x, y }); if (this.depots > id) this.openHatch(id + 1); }
+      else if (DH.isPage(t)) { const id = t - C.PAGE; this.pages.add(id); this.pageText[id] = DH.pageText(id, this.stats, this.loop); this.emit('page', { id, x, y }); if (this.depots > id) this.openHatch(id + 1); }
       else if (t === C.GLOW) { const s = Math.max(7, scale * 0.14) * (1 + this.has('glow')); this.addLight(s); this.emit('glow', { x, y, s }); }
       else if (t === C.POT) {
         this.stats.pots++;
@@ -541,7 +548,7 @@
     }
     useJar() {
       if (this.mode !== 'dive' || this.jars < 1 || this.light >= this.maxLight() - 1) return false;
-      this.jars--; this.addLight(this.maxLight() * 0.45);
+      this.jars--; this.addLight(this.maxLight() * 0.45 * (1 + this.has('jar')));
       this.emit('jar');
       return true;
     }
@@ -586,7 +593,8 @@
         if (t - dt > 0) { this.wobble.set(i, t - dt); continue; }
         this.wobble.delete(i);
         const x = i % W, y = (i / W) | 0, g = DH.gravityAt(y);
-        if (w.get(x, y) === C.BOULDER && free(x, y + g)) { w.set(x, y, C.EMPTY); this.fallers.push({ x, y, cy: y, g }); this.emit('drop', { x, y }); }
+        const rib = w.get(x, y) === C.RIB;
+        if ((rib || w.get(x, y) === C.BOULDER) && free(x, y + g)) { w.set(x, y, C.EMPTY); this.fallers.push({ x, y, cy: y, g, rib }); this.emit('drop', { x, y }); }
       }
       for (let n = this.fallers.length - 1; n >= 0; n--) {
         const f = this.fallers[n];
@@ -594,10 +602,10 @@
         let gone = false;
         while (!gone && (f.y - f.cy) * f.g >= 1) {
           f.cy += f.g;
-          if (!free(f.x, f.cy + f.g)) { f.y = f.cy; w.set(f.x, f.cy, C.BOULDER); this.emit('thud', { x: f.x, y: f.cy }); gone = true; }
+          if (!free(f.x, f.cy + f.g)) { f.y = f.cy; if (f.rib) { this.emit('crumble', { x: f.x, y: f.cy }); gone = true; continue; } w.set(f.x, f.cy, C.BOULDER); this.emit('thud', { x: f.x, y: f.cy }); gone = true; }
         }
         if (Math.abs(p.px - f.x) < 0.62 && Math.abs(p.py - f.y) < 0.75 && this.mode === 'dive') {
-          if (gone) w.set(f.x, f.cy, C.EMPTY);
+          if (gone && !f.rib) w.set(f.x, f.cy, C.EMPTY);
           this.hurt(15, 'boulder'); this.emit('crumble', { x: f.x, y: f.y }); gone = true;
         } else if (!gone || w.get(f.x, f.cy) === C.BOULDER) {
           for (const c of this.critters) if (!c.dead && c.kind === 'crawler' && Math.abs(c.x - f.x) < 0.8 && Math.abs(c.y - f.y) < 0.8) { this.stats.bonks++; this.killCritter(c, 'bonk'); }
@@ -636,6 +644,7 @@
       const L = DH.layerOf(p.y);
       if (L === 7) this.stepPresses(dt);
       if (L === 5) this.stepStatues(dt);
+      if (L === 3) this.stepRibs();
       for (let n = this.darts.length - 1; n >= 0; n--) {
         const d = this.darts[n];
         d.x += d.d * 9 * dt; d.t += dt;
@@ -645,8 +654,18 @@
     }
     flow(x, y, a, b) { this.world.set(x, y, C.EMPTY); this.world.set(a, b, C.LAVA); this.emit('flow', { x, y, a, b }); }
     settle() { // nothing is left hanging in the air when Pip leaves
-      this.fallers.forEach((f) => { const y = clamp(Math.round(f.y), 0, H - 1); if (this.world.get(f.x, y) === C.EMPTY && !this.isShaft(f.x, y)) this.world.set(f.x, y, C.BOULDER); });
+      this.fallers.forEach((f) => { if (f.rib) return; const y = clamp(Math.round(f.y), 0, H - 1); if (this.world.get(f.x, y) === C.EMPTY && !this.isShaft(f.x, y)) this.world.set(f.x, y, C.BOULDER); });
       this.fallers = []; this.wobble = new Map(); this.live = []; this.fuses = []; this.chain = [];
+      if (this.hatchT > 0) { this.hatchT = 0; this.openHatch(this.hatchK); }
+    }
+    /* Loose ribs let go when somebody walks underneath */
+    stepRibs() {
+      const p = this.p, w = this.world, x = Math.round(p.px);
+      for (let y = p.y - 1; y >= p.y - 5 && y >= 0; y--) {
+        const t = w.get(x, y); if (t === C.EMPTY) continue;
+        if (t === C.RIB && !this.wobble.has(y * W + x)) { this.wobble.set(y * W + x, 0.45); this.emit('wobble', { x, y }); }
+        return;
+      }
     }
 
     /* Presses run on a fixed beat, so they can be learned */
@@ -692,7 +711,7 @@
     killCritter(c, by) {
       if (c.dead) return;
       c.dead = true; this.stats.critters++;
-      const v = Math.round(DH.VALUE[c.layer] * 2.2 * (by === 'bonk' ? 3 : 1) * (1 + 0.5 * this.loop));
+      const v = Math.round(DH.VALUE[c.layer] * 2.2 * (this.twist === 'wild' ? 10 : 1) * (by === 'bonk' ? 3 : 1) * (1 + 0.5 * this.loop));
       this.earn(v); this.charge(5);
       this.emit('critter', { x: c.x, y: c.y, layer: c.layer, v, by });
     }
@@ -781,7 +800,7 @@
     serialize() {
       const s = (v) => [...v];
       return {
-        v: 1, id: this.id, gen: DH.GEN_VERSION, at: this.now(), seed: this.seed, loop: this.loop, coins: this.coins, best: this.best, paid: this.paidDepth, up: { ...this.up },
+        v: 1, id: this.id, gen: DH.GEN_VERSION, at: this.now(), seed: this.seed, loop: this.loop, twist: this.twist, coins: this.coins, best: this.best, paid: this.paidDepth, up: { ...this.up },
         relics: s(this.relics), pages: s(this.pages), pageText: this.pageText, badges: s(this.badges), endings: s(this.endings), tips: s(this.tips), known: s(this.known), depots: this.depots,
         bombs: this.bombs, jars: this.jars, orders: this.orders, swaps: this.swaps, crew: { ...this.crew }, crewAt: this.crewAt, sack: this.sack,
         stats: { ...this.stats }, scarf: this.scarf, oreLog: this.oreLog.slice(), rush: this.rush, holeTrips: this.holeTrips,
@@ -795,7 +814,7 @@
       const words = (v, ok) => new Set((Array.isArray(v) ? v : []).filter((i) => typeof i === 'string' && (!ok || ok.has(i))));
       this.fresh(d.seed);
       if (typeof d.id === 'string' && /^\w{1,24}$/.test(d.id)) this.id = d.id;
-      this.loop = num(d.loop, 0, 999) | 0;
+      this.loop = num(d.loop, 0, 999) | 0; this.twist = DH.TWISTS.some((t) => t.id === d.twist) ? d.twist : 'plain';
       this.relics = ints(d.relics, 30); this.pages = ints(d.pages, 10); this.known = ints(d.known, 10);
       this.badges = words(d.badges, new Set(DH.BADGES.map((b) => b.id))); this.endings = words(d.endings, new Set(['leave', 'keep'])); this.tips = words(d.tips);
       this.coins = Math.floor(num(d.coins, 0, 1e18)); this.best = num(d.best, 0, H) | 0; this.paidDepth = num(d.paid, 0, H) | 0; this.depots = num(d.depots, 0, 9) | 0;
@@ -804,7 +823,7 @@
       Object.keys(STATS).forEach((k) => { this.stats[k] = num(d.stats && d.stats[k], 0, 1e18); });
       const folk = new Set(DH.FOLK.map((f) => f.id));
       this.orders = (Array.isArray(d.orders) ? d.orders : []).filter((o) => o && folk.has(o.who) && Number.isInteger(o.ore) && o.ore >= 0 && o.ore < 30 && o.need > 0 && typeof o.line === 'string').slice(0, 3)
-        .map((o) => ({ who: o.who, line: o.line, ore: o.ore, need: o.need | 0, got: num(o.got, 0, o.need) | 0, pay: num(o.pay, 0, 1e15), gift: o.gift === 'bomb' || o.gift === 'jar' ? o.gift : null, done: !!o.done }));
+        .map((o) => ({ who: o.who, line: o.line, ore: o.ore, need: o.need | 0, top: num(o.top, 0, 9, DH.oreLayer(o.ore)) | 0, got: num(o.got, 0, o.need) | 0, pay: num(o.pay, 0, 1e15), gift: o.gift === 'bomb' || o.gift === 'jar' ? o.gift : null, done: !!o.done }));
       this.swaps = num(d.swaps, 0, 1) | 0; this.holeTrips = num(d.holeTrips, 0, 1e9) | 0;
       for (let k = 1; k <= this.depots; k++) { const l = num(d.crew && d.crew[k], 0, DH.CREW_MAX) | 0; if (l) this.crew[k] = l; }
       this.crewAt = num(d.crewAt, 0, this.now(), this.now());
@@ -812,11 +831,11 @@
       this.scarf = DH.SCARVES.some((s) => s.id === d.scarf) ? d.scarf : 'coral';
       this.oreLog = this.oreLog.map((_, i) => num(d.oreLog && d.oreLog[i], 0, 1e12) | 0);
       this.rush = num(d.rush, 0, 1);
-      this.pages.forEach((i) => { const t = d.pageText && d.pageText[i]; this.pageText[i] = Array.isArray(t) && t.every((l) => typeof l === 'string') ? t.slice(0, 4) : DH.PAGES[i].text(this.stats); });
+      this.pages.forEach((i) => { const t = d.pageText && d.pageText[i]; this.pageText[i] = Array.isArray(t) && t.every((l) => typeof l === 'string') ? t.slice(0, 4) : DH.pageText(i, this.stats, this.loop); });
       if (d.gen === DH.GEN_VERSION && d.world) this.world.patch(d.world);
       else { // the ground was redesigned since this save: keep the shafts, bury the rest
         for (let y = 0; y < this.depots * LAYER; y++) if (this.world.get(CX, y) !== C.HATCH) this.world.set(CX, y, C.EMPTY);
-        this.sack = null;
+        if (this.sack) this.coins += Math.round(this.sack.v); this.sack = null;
       }
       this.world.relicPos.forEach((p) => { if (p && this.relics.has(p.id) && this.world.get(p.x, p.y) === C.RELIC + p.id) this.world.set(p.x, p.y, C.EMPTY); });
       this.pages.forEach((i) => { const g = this.world.pagePos[i]; this.world.set(g.x, g.y, C.EMPTY); if (this.depots > i) this.openHatch(i + 1); });

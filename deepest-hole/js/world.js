@@ -140,7 +140,7 @@
         }
       }
 
-      const boulders = [7, 44, 12, 30, 15, 9, 20, 12, 9, 38][L];
+      const boulders = [7, 44, 12, 12, 15, 9, 20, 12, 9, 38][L];
       scatter(C.BOULDER, boulders, (x, y) => soil(x, y) && y > y0 + (L ? 6 : 38) && at(x, y + 1) !== C.EMPTY && at(x, y - 1) !== C.EMPTY);
       if (L === 2) scatter(C.SPORE, 50, soil);
       if (L === 5) scatter(C.SPORE, 12, soil);
@@ -150,7 +150,12 @@
       if (L === 5) scatter(C.POT, 26, (x, y) => soil(x, y) || floor(x, y));
       if (L === 5) for (let i = 0; i < 13; i++) this.ruin(L, r, ri);
       if (L === 7) for (let i = 0; i < 17; i++) this.pressHall(L, r, ri);
+      if (L === 3) for (let i = 0; i < 18; i++) this.ribHall(L, r, ri);
       for (let i = 0; i < (L === 5 ? 3 : 7); i++) this.cache(L, r, ri);
+      if (L > 0 && L < 5) { // halfway to the next depot there is always something, right beside the straight way down
+        const x = r() < 0.5 ? CX - 5 : CX + 3, y = y0 + 46 + ri(0, 5); for (let i = 0; i < 3; i++) { this.set(x + i, y, C.EMPTY); this.set(x + i, y + 1, C.EMPTY); if (at(x + i, y + 2) === C.EMPTY) this.set(x + i, y + 2, C.DIRT); }
+        this.set(x + 1, y + 1, C.CHEST);
+      }
 
       this.landmark(L, r, ri);
       this.hideRelics(L, r, ri);
@@ -195,7 +200,7 @@
       for (const m of this.landmarks) if (x0 < m.x0 + m.w + 2 && x0 + w > m.x0 - 2 && y0 < m.y0 + m.h + 2 && y0 + h > m.y0 - 2) return false;
       for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) {
         const t = this.get(x, y);
-        if (t === C.BRICK || t === C.LAVA || t === C.CRUSHER || t === C.CHEST) return false;
+        if (t === C.BRICK || t === C.LAVA || t === C.CRUSHER || t === C.RIB || t === C.CHEST) return false;
       }
       return true;
     }
@@ -231,6 +236,20 @@
       }
     }
 
+    /* A rib cage in the boneyard: long, low, and hung with loose bones. The prize is under the last one */
+    ribHall(L, r, ri) {
+      const y0 = L * LAYER;
+      for (let tries = 0; tries < 40; tries++) {
+        const w = ri(7, 11), h = 4, x = ri(1, W - w - 2), y = y0 + ri(6, 86);
+        if (!this.clearOf(x - 1, y - 1, w + 2, h + 2)) continue;
+        for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) this.set(x + i, y + j, C.EMPTY);
+        for (let i = -1; i <= w; i++) { this.set(x + i, y - 1, C.HARD); if (this.get(x + i, y + h) === C.EMPTY || this.get(x + i, y + h) === C.BOULDER) this.set(x + i, y + h, C.HARD); }
+        const right = r() < 0.5; for (let i = 0; i < w; i++) if (i % 2 === (right ? (w - 1) % 2 : 0)) this.set(x + i, y, C.RIB);
+        const prize = r(); this.set(right ? x + w - 1 : x, y + h - 1, prize < 0.4 ? C.CHEST : prize < 0.65 ? C.GLOW : C.ORE + L * 3 + 2);
+        return;
+      }
+    }
+
     /* A small sealed pocket with a chest in it */
     cache(L, r, ri) {
       const y0 = L * LAYER;
@@ -249,7 +268,7 @@
       const x0 = r() < 0.5 ? ri(5, 12) : ri(W - 21, W - 14);
       for (let y = y0 - 1; y <= y0 + h; y++) for (let x = x0 - 1; x <= x0 + w; x++) {
         const edge = y === y0 - 1 || y === y0 + h || x === x0 - 1 || x === x0 + w;
-        if (edge) { const t = this.get(x, y); if (t === C.EMPTY || t === C.LAVA || t === C.BOULDER || t === C.CRUSHER || t === C.SPORE || t === C.FIREDAMP) this.set(x, y, C.DIRT); }
+        if (edge) { const t = this.get(x, y); if (t === C.EMPTY || t === C.LAVA || t === C.BOULDER || t === C.CRUSHER || t === C.RIB || t === C.SPORE || t === C.FIREDAMP) this.set(x, y, C.DIRT); }
         else this.set(x, y, C.EMPTY);
       }
       const page = { id: L, x: x0 + 4, y: L === 9 ? y0 : y0 + h - 1 };
