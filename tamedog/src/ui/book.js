@@ -46,7 +46,7 @@ export function Trick(app, first) {
     const t = app.d.tricks[id]; const p = nameParts(id); const inner = sheet.clientWidth ? sheet.clientWidth - 40 : app.rig.w - 40; const w = Math.min(inner, 390);
     const L = lockup([{ text: p.pre, cap: 27 }, { text: p.big, cap: 66 }, { text: p.post, cap: 32 }], w, 5);
     sheet.replaceChildren(h('div', { role: 'heading', 'aria-level': '2', 'aria-label': trickName(id), 'data-focus': true, tabindex: '-1' }, L.el),
-      h('div.meta', raw(SIGNS[rating(id)]), h('span', SIGN_NAMES[rating(id)]), h('span', { style: { opacity: .55 } }, '/'), h('span', `${num(basePoints(id))} points`)),
+      h('div.meta', raw(SIGNS[rating(id)]), h('span', SIGN_NAMES[rating(id)]), h('span', { style: { opacity: .55 }, 'aria-hidden': 'true' }, '/'), h('span', `${num(basePoints(id))} points`)),
       h('p', thr ? howTo(id, opts) : howToFlick(id, opts)),
       h('div.facts', { 'aria-label': 'Your record' }, t ? [h('span.on', `Landed ${num(t.n)}`), t.stomped ? h('span', `Stomped ${num(t.stomped)}`) : null, t.sw ? h('span', `Switch ${num(t.sw)}`) : null, t.grabs.map((g) => GRABS[g] && h('span', GRABS[g].name))] : h('span', 'Not landed yet')),
       h('div.pager', h('button.btn.line', { 'aria-label': 'Previous trick', onclick: () => step(-1) }, raw(ICONS.back)), h('button.btn.red', { onclick: () => app.play({ mode: 'free', target: id }) }, 'Practise this'), h('button.btn.line', { 'aria-label': 'Next trick', onclick: () => step(1) }, raw(ICONS.next))));
