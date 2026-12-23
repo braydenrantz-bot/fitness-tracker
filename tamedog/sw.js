@@ -5,7 +5,7 @@
 // whose names start with "tamedog-". Another app on the same address may clear
 // every cache it does not know; then the set is fetched again.
 
-const VERSION = 'dd8859ebfd'; // written by tools/stamp.mjs, from what is in the files
+const VERSION = '6096b1bb7a'; // written by tools/stamp.mjs, from what is in the files
 const CACHE = `tamedog-${VERSION}`;
 const FILES = [
   'index.html', 'style.css', 'manifest.webmanifest', 'vendor/three.js',
@@ -41,7 +41,7 @@ self.addEventListener('fetch', (e) => {
   if (!FILES.includes(file)) return;
   e.respondWith((async () => {
     const kept = await (await caches.open(CACHE)).match(file);
-    if (kept) return kept;
+    if (kept) return kept.redirected ? new Response(kept.body, { headers: kept.headers }) : kept; // browsers refuse a page that was kept after a detour
     e.waitUntil(fill().catch(() => {}));
     return fetch(e.request);
   })());

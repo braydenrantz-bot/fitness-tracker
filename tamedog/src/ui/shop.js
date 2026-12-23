@@ -1,6 +1,6 @@
 // The shop: boards and skies, paid for with flakes. Nothing costs real money.
 
-import { h, raw, fill, num, repaint } from './dom.js';
+import { h, raw, calm, fill, num, repaint, sideways } from './dom.js';
 import { ICONS } from './icons.js';
 import { DESIGNS, designById, boardPicture } from '../scene/designs.js';
 import { SKIES } from '../scene/world.js';
@@ -19,11 +19,13 @@ function skyThumb(s) {
 
 export function Shop(app, tab = 'boards') {
   let kind = tab; let sel = tab === 'boards' ? app.d.board : app.d.sky;
-  const money = h('span.money'); const info = h('div'); const rack = h('div.rack', { role: 'group' }); const sheet = h('div.sheet', info, rack);
+  const money = h('span.money'); const info = h('div'); const rack = sideways(h('div.rack', { role: 'group' })); const sheet = h('div.sheet', info, rack);
   const owned = (id) => app.d[kind].includes(id);
   const locked = (d) => d.unlock && app.d.stats.bails < d.unlock.bails;
 
-  function pick(id) { sel = id; if (kind === 'boards') app.wear(id); else app.theme({ sky: id }); draw(); }
+  function pick(id) { sel = id; if (kind === 'boards') app.wear(id); else app.theme({ sky: id }); draw(); show('smooth'); }
+  const show = (behavior) => rack.querySelector(`[data-id="${sel}"]`)?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: calm() ? 'auto' : behavior });
+
 
   function act() {
     const it = kind === 'boards' ? designById(sel) : SKIES[sel]; const slot = kind === 'boards' ? 'board' : 'sky';
@@ -48,7 +50,7 @@ export function Shop(app, tab = 'boards') {
   function stock() {
     const list = kind === 'boards' ? DESIGNS : Object.entries(SKIES).map(([id, s]) => ({ id, ...s })); rack.setAttribute('aria-label', kind === 'boards' ? 'Boards' : 'Skies');
     rack.replaceChildren(...list.map((d) => h(`button${kind === 'skies' ? '.sky' : ''}`, { 'data-id': d.id, 'aria-label': d.name, onclick: () => pick(d.id) }, kind === 'boards' ? boardPicture(d, 114) : skyThumb(d), h('span.tag'))));
-    rack.querySelector(`[data-id="${sel}"]`)?.scrollIntoView({ block: 'nearest', inline: 'center' }); draw();
+    rack.classList.toggle('skies', kind === 'skies'); show('auto'); draw();
   }
 
   const tabs = h('div.tabs', { role: 'tablist' }, [['boards', 'Boards'], ['skies', 'Skies']].map(([k, n]) => h('button', { role: 'tab', 'aria-selected': String(k === kind), onclick: () => { app.theme(); app.show(Shop, k); } }, n)));

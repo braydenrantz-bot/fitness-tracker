@@ -1,7 +1,7 @@
 // The trickbook, set as a resort's trail report: a lamp lights for every trick
 // you have landed.
 
-import { h, raw, num, plural, calm, repaint } from './dom.js';
+import { h, raw, num, plural, calm, repaint, sideways } from './dom.js';
 import { ICONS, SIGNS, SIGN_NAMES } from './icons.js';
 import { lockup } from './type.js';
 import { ALL_IDS, BOOK, GRABS, basePoints, grabSpots, howTo, inBook, nameParts, parseId, rating, trickName } from '../core/tricks.js';
@@ -28,7 +28,7 @@ export function Book(app, { at = null } = {}) {
     BOOK.map((g) => h('section', { 'data-sec': g.key }, h('h3', g.name), h('p.blurb', g.blurb), h('ul', g.ids.map(row)))), grabMap(app),
     h('section', h('h3', 'Off the map'), h('p.blurb', off.length ? 'Real landings that are not in the book.' : 'Land something that is not in the book and it turns up here.'), h('ul', off.map((id) => h('li', h('div.row', h('i.lamp.on'), raw(SIGNS[rating(id)]), h('span', trickName(id)), h('span.count', `×${num(T[id].n)}`)))))));
   const go = (key) => { const s = scroll.querySelector(`[data-sec="${key}"]`); scroll.scrollTo({ top: s.offsetTop, behavior: calm() ? 'auto' : 'smooth' }); };
-  const legs = h('nav.legs', { 'aria-label': 'Jump to' }, [...BOOK.map((g) => [g.key, g.name]), ['grabs', 'Grabs']].map(([k, name]) => h('button', { onclick: () => go(k) }, name)));
+  const legs = sideways(h('nav.legs', { 'aria-label': 'Jump to' }, [...BOOK.map((g) => [g.key, g.name]), ['grabs', 'Grabs']].map(([k, name]) => h('button', { onclick: () => go(k) }, name))));
   const el = h('div.screen', h('div.page.report', h('header', h('button.round', { 'aria-label': 'Back', onclick: () => app.show(Home) }, raw(ICONS.back)), h('h2', { 'data-focus': true, tabindex: '-1' }, 'Trickbook')), legs, scroll));
   return { el, enter() { app.stage.home(); if (at) scroll.querySelector(`[data-id="${at}"]`)?.scrollIntoView({ block: 'center' }); }, layout() { cover(app); } };
 }

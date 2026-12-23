@@ -2,14 +2,16 @@
 // physics and fed in as devicemotion events; swipes and taps are real pointers.
 // Needs Playwright with Chromium. Run: node tests/browser/play.cjs [part of a name, a pattern, or a share like 1/3]
 
-const http = require('http'); const fs = require('fs'); const path = require('path'); const assert = require('assert/strict');
+const http = require('http'); const fs = require('fs'); const os = require('os'); const path = require('path'); const assert = require('assert/strict');
 const { chromium, devices } = require('playwright');
 
 const ROOT = path.join(__dirname, '../..'); const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
 const changed = new Map(); // address -> text, to play a new release
+const tidy = new Set(); // releases on a host that likes short addresses, and sends /index.html on to /
 // Everything is tested under the rules the real host is told to send.
 const RULES = Object.fromEntries(fs.readFileSync(path.join(ROOT, '_headers'), 'utf8').split(/^\/\*$/m)[1].split(/^\//m)[0].split('\n').map((l) => /^\s+([\w-]+): (.+)$/.exec(l)).filter(Boolean).map((m) => [m[1], m[2]]));
-const server = http.createServer((q, r) => { let f = decodeURIComponent(q.url.split('?')[0]).replace(/^\/release\d*\//, (m) => { q.release = m.slice(0, -1); return '/'; }); if (f.endsWith('/')) f += 'index.html'; const p = path.join(ROOT, f); const other = changed.get(q.release + f); if (other !== undefined) { r.writeHead(200, { ...RULES, 'Content-Type': TYPES[path.extname(p)], 'Cache-Control': 'no-store' }); r.end(other); return; } if (!p.startsWith(ROOT) || !fs.existsSync(p)) { r.writeHead(404); r.end(); return; } r.writeHead(200, { ...RULES, 'Content-Type': TYPES[path.extname(p)] || 'application/octet-stream', 'Cache-Control': 'no-store' }); fs.createReadStream(p).pipe(r); });
+const server = http.createServer((q, r) => { let f = decodeURIComponent(q.url.split('?')[0]).replace(/^\/release\d*\//, (m) => { q.release = m.slice(0, -1); return '/'; }); if (tidy.has(q.release) && f === '/index.html') { r.writeHead(301, { Location: './' }); r.end(); return; } if (f.endsWith('/')) f += 'index.html'; const p = path.join(ROOT, f); const other = changed.get(q.release + f); if (other !== undefined) { r.writeHead(200, { ...RULES, 'Content-Type': TYPES[path.extname(p)], 'Cache-Control': 'no-store' }); r.end(other); return; } if (!p.startsWith(ROOT) || !fs.existsSync(p)) { r.writeHead(404); r.end(); return; } r.writeHead(200, { ...RULES, 'Content-Type': TYPES[path.extname(p)] || 'application/octet-stream', 'Cache-Control': 'no-store' }); fs.createReadStream(p).pipe(r); });
+const GL = ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 let base; let browser; const tests = []; const test = (name, f) => tests.push({ name, f });
 
 // Runs in the page: a pretend phone lying in a hand, that can be thrown.
@@ -110,7 +112,7 @@ test('a Park Lap by throwing: eight throws, right names, right sums', async () =
 test('waving the phone about without letting go does not count', async () => {
   const p = await open({ device: 'Pixel 7', motion: true, store: THROWER }); await p.waitForFunction(() => window.tamedog.motion.status === 'live'); await button(p, /Last Chair/).click(); await phase(p, 'ready');
   await p.evaluate(async () => { const { simulateHand } = await import('./src/core/sim.js'); window.phone.off(); let t0 = 50; for (let i = 0; i < 12; i++) { const s = simulateHand({ seed: i + 1, axis: [[0, 0, 1], [0, 1, 0], [1, 0, 0]][i % 3], turn: 3 + i / 3, time: 0.35 + i * 0.03, shake: 4 }); const list = s.samples || s; for (const x of list) { const e = new Event('devicemotion'); const D = 180 / Math.PI; Object.defineProperties(e, { timeStamp: { value: (t0 + x.t) * 1000 }, accelerationIncludingGravity: { value: { x: x.a[0], y: x.a[1], z: x.a[2] } }, rotationRate: { value: { alpha: x.w[0] * D, beta: x.w[1] * D, gamma: x.w[2] * D } } }); window.dispatchEvent(e); } t0 += list.at(-1).t + 0.3; } window.phone.on(); });
-  assert.equal(await p.evaluate(() => window.tamedog.screen.run.n), 0); await p.done();
+  await p.waitForTimeout(3000); assert.equal(await p.evaluate(() => window.tamedog.screen.run.n), 0); await p.done(); // a throw is only scored once its poster is up
 });
 
 test('catching with a finger on the edge adds the grab', async () => {
@@ -156,6 +158,12 @@ test('keyboard only: ride, land and move on', async () => {
   await p.evaluate(async () => { const { levels } = await import('./src/input/flick.js'); const i = window.tamedog.screen.input; window.__t = i.t0 + levels(i.flight)[0].t + 0.03; }); await p.keyboard.press('Space'); assert.equal(await poster(p), 'Backflip'); await p.waitForTimeout(500); await p.keyboard.press('Enter'); await phase(p, 'ready'); await p.done();
 });
 
+test('the space bar closes a poster without starting the next jump', async () => {
+  const p = await open({ store: READY }); await p.evaluate(() => { window.tamedog.play({ mode: 'free', target: 'air' }); window.__t = 100; window.tamedog.screen.input.now = () => window.__t; }); await phase(p, 'ready');
+  await p.keyboard.press('Space'); await phase(p, 'air'); await p.evaluate(() => { window.__t += 0.9; }); await p.keyboard.press('Space'); assert.equal(await poster(p), 'Straight Air');
+  await p.waitForTimeout(450); await p.keyboard.press('Space'); await phase(p, 'ready'); await p.waitForTimeout(250); assert.equal(await p.evaluate(() => window.tamedog.screen.phase), 'ready'); await p.done();
+});
+
 test('every trick asked for in Free Ride can be done with the swipe shown', async () => {
   const p = await open({ store: READY }); 
   for (const id of ['back1', 'spin-bs-360', 'front1-bs-180', 'wild1-fs-180', 'cork-fs-540']) {
@@ -186,6 +194,13 @@ test('the shop takes the money, and a reload remembers', async () => {
   const p = await open({ store: READY }); await button(p, /Shop/).click(); await p.locator('[data-id="moon"]').click(); await button(p, /Buy for 300/).click(); await button(p, 'Riding it').waitFor(); await p.getByRole('tab', { name: 'Skies' }).click(); await p.locator('[data-id="nightlaps"]').click(); await button(p, /Buy for 700/).click(); await button(p, 'Out the window now').waitFor();
   await p.locator('[data-id="powderday"]').click(); assert.ok(await button(p, /Buy for 500/).isDisabled(), 'cannot buy what you cannot afford'); await button(p, 'Back').click(); let s = await save(p); assert.equal(s.flakes, 0); assert.equal(s.board, 'moon'); assert.equal(s.sky, 'nightlaps');
   await p.reload(); await p.waitForFunction(() => window.tamedog?.screen); assert.equal(await p.evaluate(() => window.tamedog.stage.skyId), 'nightlaps'); s = await save(p); assert.equal(s.board, 'moon'); await p.done();
+});
+
+test('with a mouse, every board in the shop can be reached', async () => {
+  const p = await open({ store: READY }); await button(p, /Shop/).click(); await p.locator('.rack').waitFor(); const hidden = () => p.evaluate(() => { const s = document.querySelector('.sheet').getBoundingClientRect(); return [...document.querySelectorAll('.rack button')].filter((b) => { const r = b.getBoundingClientRect(); return r.left < s.left || r.right > s.right || r.top < s.top || r.bottom > s.bottom; }).map((b) => b.dataset.id); });
+  for (const [width, height] of [[1280, 720], [1024, 768], [1920, 1080]]) { await p.setViewportSize({ width, height }); await p.waitForTimeout(150); assert.deepEqual(await hidden(), [], `all on show at ${width} x ${height}`); }
+  for (const [width, height] of [[500, 800], [1280, 560]]) { await p.setViewportSize({ width, height }); await p.waitForTimeout(150); await p.locator('.rack').evaluate((r) => { r.scrollLeft = 0; }); const off = await hidden(); assert.ok(off.length, 'here the row runs off the side'); const box = await p.locator('.rack').boundingBox(); await p.mouse.move(box.x + box.width / 2, box.y + 60); for (let i = 0; i < 60; i++) await p.mouse.wheel(0, 14); await p.waitForTimeout(150); assert.ok(!(await hidden()).includes(off.at(-1)), 'the wheel brings the last one'); }
+  await p.done();
 });
 
 test('a challenge link opens the friend\'s lap and keeps their score in view', async () => {
@@ -221,7 +236,42 @@ test('the back button closes one thing at a time and only leaves the game from t
   await button(p, /Trickbook/).click(); await p.locator('[data-id="back1"]').click(); await button(p, 'Next trick').waitFor(); await p.goBack(); await p.locator('[data-id="back1"]').waitFor(); await p.goBack(); await home.waitFor();
   await button(p, /Settings/).click(); await button(p, 'Add it').click(); await p.getByRole('dialog').waitFor(); await p.goBack(); assert.equal(await p.getByRole('dialog').count(), 0); assert.ok(await p.getByText('Controls').isVisible(), 'the card closed, the page behind it stayed'); await p.goBack(); await home.waitFor();
   await button(p, /Park Lap/).click(); await flick(p, 'back1'); await p.goBack(); await ask.waitFor(); await p.goBack(); assert.equal(await ask.count(), 0, 'back again takes the question away'); assert.equal(await p.evaluate(() => window.tamedog.screen.run.n), 1);
-  await p.goBack(); await ask.getByRole('button', { name: 'Leave' }).click(); await home.waitFor(); await p.waitForTimeout(300); assert.deepEqual(p.errors, []); await p.goBack(); assert.equal(p.url(), 'about:blank'); await p.done();
+  await p.goBack(); await ask.getByRole('button', { name: 'Leave' }).click(); await home.waitFor(); await p.waitForTimeout(300);
+  await button(p, /Trickbook/).click(); await p.locator('[data-id="back1"]').waitFor(); await p.evaluate(() => { location.hash = 'something'; }); await p.waitForTimeout(300); assert.ok(await p.locator('[data-id="back1"]').isVisible(), 'a link within the page is not a step back'); await button(p, 'Back').click(); await home.waitFor(); await p.done();
+});
+
+// Chrome's own button passes over every step that a page has added without a tap, and Playwright's goBack does not.
+// So this one presses the real thing, through an extension, and looks at the page without seeming to touch it.
+test('the browser\'s real back button does the same, pressed again and again', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tamedog-')); const ext = path.join(dir, 'ext'); fs.mkdirSync(ext); fs.writeFileSync(path.join(ext, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'back', version: '1.0', permissions: ['tabs'], background: { service_worker: 'back.js' } })); fs.writeFileSync(path.join(ext, 'back.js'), 'globalThis.back = async () => { const [t] = await chrome.tabs.query({ active: true }); await chrome.tabs.goBack(t.id); };');
+  const c = await chromium.launchPersistentContext(path.join(dir, 'profile'), { channel: 'chromium', headless: true, viewport: { width: 412, height: 839 }, hasTouch: true, args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, ...GL] });
+  try {
+    const worker = c.serviceWorkers()[0] || await c.waitForEvent('serviceworker', { timeout: 20000 }); const p = c.pages()[0] || await c.newPage(); const errors = []; p.on('pageerror', (e) => errors.push(e.message));
+    await p.addInitScript((d) => { for (const k of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced']) WebGL2RenderingContext.prototype[k] = () => {}; if (!sessionStorage.seeded) { sessionStorage.seeded = 1; localStorage.setItem('tamedog.v1', JSON.stringify(d)); } }, HELD);
+    const cdp = await c.newCDPSession(p); const look = async (e) => (await cdp.send('Runtime.evaluate', { expression: e, returnByValue: true, userGesture: false })).result.value; const see = async (e) => { for (const end = Date.now() + 30000; Date.now() < end;) { if (await look(e).catch(() => false)) return; await new Promise((r) => { setTimeout(r, 40); }); } assert.fail(`never saw ${e}`); };
+    const tap = async (sel, text = '') => { const at = await look(`(() => { const b = [...document.querySelectorAll('${sel}')].find((x) => (x.getAttribute('aria-label') || x.textContent).includes('${text}')); b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`); await p.touchscreen.tap(...at); await p.waitForTimeout(400); };
+    const back = async (e) => { await worker.evaluate(() => globalThis.back()); await see(e); await p.waitForTimeout(450); }; // a new screen ignores taps for a moment
+    const HOME = "!!document.querySelector('.home')"; const ASK = "!!document.querySelector('[role=dialog]')"; const RUN = `!${ASK} && tamedog.screen.run?.n === 1`;
+    await p.route('**/start.html', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Messages</title><body style="margin:0"><a href="/index.html" style="display:block;height:400px">Play</a>' })); await p.goto(`${base}/start.html`); await p.mouse.click(100, 100); await see("!!window.tamedog?.screen && document.getElementById('boot').hidden");
+    await tap('button', 'Trickbook'); await tap('[data-id="back1"]'); await see("!document.querySelector('[data-id=back1]')"); await back("!!document.querySelector('[data-id=back1]')"); await back(HOME);
+    await tap('button', 'Park Lap'); await see("tamedog.screen.phase === 'ready'"); await p.mouse.move(300, 420); await p.mouse.down(); for (const x of [260, 210, 160, 110]) await p.mouse.move(x, 420); await p.mouse.up(); await see("tamedog.screen.phase === 'shown'"); await p.waitForTimeout(300);
+    await back(ASK); await back(RUN); await back(ASK); await tap('[role=dialog] button', 'Leave'); await see(HOME); await p.waitForTimeout(300); assert.deepEqual(errors, []); await back("document.title === 'Messages'");
+  } finally { await c.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a finished lap counts, however the last poster is left', async () => {
+  const p = await open({ store: HELD }); const hide = (v) => p.evaluate((v) => { Object.defineProperty(document, 'hidden', { get: () => v, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }, v); let runs = 0;
+  await button(p, /Park Lap/).click();
+  for (const [id, how, leave] of [['spin-fs-180', 'the ✕', () => button(p, 'Leave').click()], ['spin-fs-360', 'Escape', () => p.keyboard.press('Escape')], ['spin-fs-540', 'the back button', () => p.goBack()], ['spin-fs-720', 'putting the game away', () => hide(true)]]) {
+    await phase(p, 'ready'); await p.evaluate((id) => { const r = window.tamedog.screen.run; while (r.n < 7) r.add({ id, landing: 'clean', grab: null, switched: false }); }, id); await flick(p, 'back1'); const total = await p.evaluate(() => window.tamedog.screen.run.total);
+    await leave(); await p.locator('.results').waitFor({ timeout: 2000 }); const s = await save(p); assert.deepEqual([s.best.flick.lap, s.stats.runs], [total, ++runs], how); if (how.startsWith('putting')) await hide(false); await p.waitForTimeout(400); await button(p, 'Ride again').click(); await p.evaluate(() => { window.tamedog.screen.input.now = () => window.__t; });
+  } await p.done();
+});
+
+test('throwing, a finished lap counts when the ✕ is held on the last poster', async () => {
+  const p = await open({ device: 'Pixel 7', motion: true, store: { ...HELD, control: 'throw' } }); await p.waitForFunction(() => window.tamedog.motion.status === 'live'); await button(p, /Park Lap/).click(); await phase(p, 'ready');
+  await p.evaluate(() => { const r = window.tamedog.screen.run; while (r.n < 7) r.add({ id: 'back1', landing: 'clean', grab: null, switched: false }); }); await toss(p, 'left', 360); await poster(p); const total = await p.evaluate(() => window.tamedog.screen.run.total);
+  const b = await button(p, /^Leave/).boundingBox(); await p.mouse.move(b.x + 20, b.y + 20); await p.mouse.down(); await p.locator('.results').waitFor({ timeout: 2000 }); await p.mouse.up(); assert.equal((await save(p)).best.throw.lap, total); await p.done();
 });
 
 test('throwing, the back button has to be meant', async () => {
@@ -255,6 +305,12 @@ test('any poster can be kept, not only the last one', async () => {
   const b = fs.readFileSync(await file.path()); assert.deepEqual([b.readUInt32BE(16), b.readUInt32BE(20)], [1080, 1350]); await p.getByText('Poster saved.').waitFor(); assert.equal(await p.evaluate(() => window.tamedog.screen.phase), 'shown', 'the game waits'); await p.done();
 });
 
+test('while a poster is being sent the game waits, and then it goes on by itself', async () => {
+  const p = await open({ device: 'Pixel 7', motion: true, store: THROWER, init: () => { navigator.canShare = () => true; navigator.share = (d) => new Promise((r) => { window.__sent = () => r(); window.__what = d.files?.[0]?.type; }); } }); await p.waitForFunction(() => window.tamedog.motion.status === 'live'); await button(p, /Park Lap/).click(); await phase(p, 'ready');
+  await toss(p, 'left', 360); await poster(p); await button(p, 'Share this poster').click(); await p.waitForFunction(() => window.__sent); assert.equal(await p.evaluate(() => window.__what), 'image/png'); await p.waitForTimeout(4500); assert.equal(await p.evaluate(() => window.tamedog.screen.phase), 'shown', 'longer than a poster stays up');
+  await p.evaluate(() => window.__sent()); await p.waitForTimeout(500); assert.equal(await p.evaluate(() => window.tamedog.screen.phase), 'shown', 'time to look at it again'); await phase(p, 'ready'); await p.done();
+});
+
 test('works with storage switched off', async () => {
   const p = await open({ init: () => { Object.defineProperty(window, 'localStorage', { get() { throw new Error('denied'); } }); } }); await button(p, 'Get on the lift').click(); await button(p, /Regular/).click(); await phase(p, 'ready'); await p.done();
 });
@@ -268,6 +324,17 @@ test('plays with the network off after one visit, whatever else was opened', asy
   const p = await open({ store: READY, at: '/release1' }); await offlineReady(p);
   const q = await p.context().newPage(); await q.goto(`${base}/release1/assets/icons/social.jpg`); await q.goto(`${base}/release1/README.md`).catch(() => {}); await q.close();
   await restart(p, { offline: true }); await button(p, /Park Lap/).click(); await phase(p, 'ready'); await p.done();
+});
+
+test('the game keeps itself for later without being asked', async () => {
+  const main = fs.readFileSync(path.join(ROOT, 'src/main.js'), 'utf8').split("location.protocol === 'https:'"); assert.equal(main.length, 2, 'the one place that asks for a real address'); changed.set('/release3/src/main.js', main.join('true'));
+  const p = await open({ store: READY, at: '/release3' }); await until(p, async () => { const w = await navigator.serviceWorker.getRegistration(); return !!w?.active && (await caches.keys()).some((k) => k.startsWith('tamedog-')); }, null, 'the offline copy is in');
+  await restart(p, { offline: true }); await button(p, /Park Lap/).click(); await phase(p, 'ready'); await p.done();
+});
+
+test('the kept page also starts when the host sent it round a corner', async () => {
+  tidy.add('/release4'); const p = await open({ store: READY, at: '/release4' }); assert.equal(p.url(), `${base}/release4/`); await offlineReady(p); assert.ok(await p.evaluate(async () => (await (await caches.open((await caches.keys())[0])).match('index.html')).redirected), 'the copy is one that was sent on');
+  await restart(p); await restart(p, { offline: true }); await button(p, /Park Lap/).click(); await phase(p, 'ready'); await p.done();
 });
 
 test('a new release arrives whole, and a wiped copy is fetched again', async () => {
@@ -336,7 +403,7 @@ for (const [who, o] of [['a phone', { device: 'Pixel 7' }], ['a desktop', {}]]) 
 
 (async () => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r)); base = `http://127.0.0.1:${server.address().port}`;
-  browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  browser = await chromium.launch({ args: GL });
   const want = process.argv[2] || ''; const share = /^(\d+)\/(\d+)$/.exec(want); const only = new RegExp(want, 'i'); const list = tests.filter((t, i) => (share ? i % share[2] === share[1] - 1 : only.test(t.name))); if (!list.length) { console.log('No test has a name like that.'); process.exit(1); } let failed = 0; let i = 0;
   await Promise.all(Array.from({ length: 5 }, async () => { while (i < list.length) { const t = list[i++]; const t0 = Date.now(); try { await t.f(); console.log(`ok      ${t.name} (${((Date.now() - t0) / 1000).toFixed(1)} s)`); } catch (e) { failed++; console.log(`NOT OK  ${t.name}\n        ${String(e.message).split('\n').slice(0, 9).join('\n        ')}\n        ${(e.stack || '').split('\n').find((l) => /play\.cjs/.test(l)) || ''}`); } } }));
   await browser.close(); server.close(); console.log(`\n${list.length - failed} of ${list.length} passed`); process.exitCode = failed ? 1 : 0;

@@ -39,6 +39,8 @@ function heal(base, saved) {
 function read(raw) {
   let d = fresh();
   try { if (raw) d = heal(d, JSON.parse(raw)); } catch { /* unreadable: start fresh */ }
+  // Alpenglow had another name once.
+  d.skies = [...new Set(d.skies.map((s) => (s === 'lastchair' ? 'alpenglow' : s)))]; if (d.sky === 'lastchair') d.sky = 'alpenglow';
   if (!d.boards.includes('house')) d.boards.unshift('house');
   if (!d.skies.includes('bluebird')) d.skies.unshift('bluebird');
   if (!d.boards.includes(d.board)) d.board = 'house';

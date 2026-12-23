@@ -281,6 +281,10 @@ svg{display:block}
 [data-shape=wide] .page{right:auto;width:min(480px,46%)}
 [data-shape=wide] .sheet{left:max(4vw,24px);right:auto;top:50%;bottom:auto;transform:translateY(-50%);width:min(430px,38%);border-radius:20px;box-shadow:0 0 0 4px var(--ink);max-height:calc(100% - 48px);padding:22px;animation:fade .24s both}
 [data-shape=wide] .results .sheet{top:50%;max-height:calc(100% - 40px)}[data-shape=wide] .topbar~.sheet{top:calc(50% + 34px);max-height:calc(100% - 108px)}
+/* A mouse cannot swipe a row sideways, so where there is room everything is on show. Elsewhere its wheel moves the row, and snapping would hold it back. */
+@media (hover:hover) and (pointer:fine){.rack{scroll-snap-type:none}}
+@media (min-height:650px){[data-shape=wide] .rack{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;overflow:visible;margin:16px -8px -4px;padding:0;touch-action:auto}[data-shape=wide] .rack.skies{grid-template-columns:repeat(5,1fr)}
+[data-shape=wide] .rack button{padding:7px 0}[data-shape=wide] .rack canvas{width:clamp(30px,4.6vh,40px)}[data-shape=wide] .rack .sky{padding:5px}[data-shape=wide] .rack .sky canvas{width:100%}}
 [data-shape=wide] .card:not(.mid){left:max(5vw,32px);right:auto;bottom:auto;border-radius:20px;box-shadow:0 0 0 4px var(--ink);top:50%;transform:translateY(-50%);width:min(430px,38%);padding:26px;animation:fade .24s both}
 [data-shape=wide] .hintline{font-size:16px}[data-shape=wide] .hud{inset:20px 26px auto 26px}[data-shape=wide] .topbar{inset:20px 26px auto 26px}
 [data-shape=wide] .btn.quiet{min-height:44px}[data-shape=wide] .prompt{width:min(440px,calc(100% - 32px))}

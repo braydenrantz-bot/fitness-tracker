@@ -11,6 +11,8 @@ import { Pace } from './platform/pace.js';
 const light = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => { const v = parseInt(hex.slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
 const contrast = (a, b) => { const [x, y] = [light(a), light(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
 
+const STEPS = 4; // how many times in a row "back" can be pressed before it leaves the game
+
 /** How battered a board looks. Only the cracked one keeps count. */
 export const wearOf = (id, d) => (id === 'cracked' ? { wear: d.stats.bails > 100 ? 3 : d.stats.bails > 50 ? 2 : 1 } : {});
 
@@ -21,8 +23,12 @@ export class App {
     ui.append(this.toasts);
     this.screen = null; this.busy = false; this.sheet = null;
     install.onChange = (done) => { if (done) this.toast(this.touch ? 'Tamedog is on your home screen.' : 'Tamedog is installed.', 'check'); this.screen?.installable?.(); };
-    // iPhones have no back button, and there the extra step would only switch on a swipe that gets in the way of flicking.
-    this.trail = !host.embedded && !install.apple; window.addEventListener('popstate', () => this.#wentBack());
+    // iPhones have no back button, and there the extra steps would only switch on a swipe that gets in the way of flicking.
+    this.trail = !host.embedded && !install.apple; this.tapped = false; this.homeward = 0;
+    if (this.trail) {
+      this.level = history.state?.open || 0; history.replaceState({ open: this.level }, ''); window.addEventListener('popstate', () => this.#stepped());
+      for (const n of ['pointerup', 'keydown']) window.addEventListener(n, (e) => { if (e.key === 'Escape') return; this.tapped = true; setTimeout(() => this.markTrail(1)); }, { capture: true });
+    }
     store.on(() => this.sync());
     motion.onSample = (s) => { this.#keepUpright(s); this.screen?.sample?.(s); };
     this.sync(); this.theme();
@@ -63,7 +69,7 @@ export class App {
 
   // ---- screens -----------------------------------------------------------
 
-  /** make: (app) => { el, layout?, frame?, leave?, back? } */
+  /** make: (app) => { el, layout?, frame?, leave?, back?, front?, steps? }. front: the way out of here is out of the game. */
   show(make, ...args) {
     const old = this.screen;
     old?.leave?.(); old?.el.remove();
@@ -115,16 +121,23 @@ export class App {
   //
   // Android has one and so do browsers, and it must not drop anybody out of the
   // game half way through a run. While something is open that "back" should
-  // close, the history holds one step more for it to use up.
+  // close, the history holds a few steps more for it to use up. Browsers pass
+  // over steps that no tap has paid for, so none can be added in answer to
+  // "back" itself: every tap puts one by instead, up to STEPS.
 
-  /** Keep that extra step in line with what is on screen. */
-  markTrail() {
-    if (!this.trail || this.stepping) return; const open = !this.screen?.front || !!this.sheet; const has = !!history.state?.open;
-    if (open && !has) history.pushState({ open: true }, ''); else if (!open && has) { this.stepping = true; history.back(); }
+  /** Keep those steps in line with what is on screen. extra: a tap has just paid for one more. */
+  markTrail(extra = 0) {
+    if (!this.trail || performance.now() < this.homeward) return;
+    if (this.screen?.front && !this.sheet) { if (this.level) { this.homeward = performance.now() + 500; history.go(-this.level); } return; }
+    if (!this.tapped) return; const want = Math.min(STEPS, Math.max(this.screen?.steps || 1, this.level + extra));
+    while (this.level < want) history.pushState({ open: ++this.level }, '');
   }
 
-  #wentBack() {
-    if (!this.trail) return; if (this.stepping) this.stepping = false; else if (!history.state?.open) this.back();
+  #stepped() {
+    const was = this.level; const now = history.state?.open; this.level = now || 0;
+    if (now === undefined) history.replaceState({ open: 0 }, ''); // a link to this page with something else after the #: no step back
+    else if (!now && performance.now() < this.homeward) this.homeward = 0; // our own way home
+    else if (now < was) { this.tapped = false; this.back(); }
     this.markTrail();
   }
 

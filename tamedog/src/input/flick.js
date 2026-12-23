@@ -54,7 +54,7 @@ export function windowsAt(f, level, o) { const k = tolerance(level, o); const r 
 /** Judge a tap at time t: { level, miss (s, + is late), landing | bail }. */
 export function judge(f, t, o) {
   const r = rateOf(f); if (r < 1) return { level: levels(f)[0], miss: 0, landing: 'stomped' };
-  const level = levels(f, f.T + 0.3).reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a)); const miss = t - level.t;
+  const near = levels(f, f.T + 0.3); const level = (near.length ? near : levels(f, 9).slice(0, 1)).reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a)); const miss = t - level.t;
   const out = (Math.abs(miss) * r) / tolerance(level, o);
   return { level, miss, ...(out <= HOT ? { landing: 'stomped' } : out <= FINE ? { landing: 'clean' } : out <= EDGE ? { landing: 'sketchy' } : { bail: 'edge' }) };
 }
@@ -141,12 +141,17 @@ export function grabPoints({ w, h }, opts) {
 }
 
 export class FlickInput {
-  /** on: { touch(), drag(points), allow(flight), launch(flight), land(jump), weak(flight), skip() } */
+  /**
+   * on: { touch(), drag(points), allow(flight), launch(flight), land(jump), skip() },
+   * and for strokes that do not take off: weak(flight or null), short(flight): never
+   * comes round level, lost(): the system took the finger away.
+   */
   constructor({ rig, surface, on, now = () => performance.now() / 1000 }) {
     this.kind = 'flick'; this.rig = rig; this.on = on; this.now = now; this.state = 'off'; this.storm = 1;
     surface.addEventListener('pointerdown', (e) => this.#down(e));
     surface.addEventListener('pointermove', (e) => this.#move(e));
-    for (const n of ['pointerup', 'pointercancel']) surface.addEventListener(n, (e) => this.#up(e));
+    surface.addEventListener('pointerup', (e) => this.#up(e));
+    surface.addEventListener('pointercancel', (e) => this.#lost(e));
     this.surface = surface;
     this.keys = (e) => this.#key(e);
     window.addEventListener('keydown', this.keys); window.addEventListener('keyup', this.keys);
@@ -173,6 +178,7 @@ export class FlickInput {
 
   #down(e) {
     const p = this.#at(e); this.fingers.set(e.pointerId, { px: p.px, py: p.py, t0: p.t, t1: Infinity });
+    if (this.points && e.pointerId !== this.id && p.t - this.points.at(-1).t < 0.25) return; // another finger brushes the glass in mid-swipe
     if (this.state === 'ready' || this.state === 'shown') { this.points = [p]; this.id = e.pointerId; try { this.surface.setPointerCapture(e.pointerId); } catch { /* synthetic */ } if (this.state === 'ready') this.on.touch?.(); }
     else if (this.state === 'air') this.#tap([...this.fingers.values()].filter((f) => f.t1 === Infinity));
     else if (this.state === 'landed' && this.cur && p.t - this.cur.at < 0.25) this.cur.hits.push(this.fingers.get(e.pointerId));
@@ -189,8 +195,18 @@ export class FlickInput {
     if (!this.points || e.pointerId !== this.id) return;
     if (this.state !== 'ready') { this.points = null; return; }
     this.points.push(this.#at(e));
-    const flight = this.read(this.points); this.points = null;
-    if (flight && this.on.allow?.(flight) !== false) this.launch(flight); else this.on.weak?.(flight);
+    const flight = this.read(this.points); this.points = null; this.#send(flight);
+  }
+
+  // An edge swipe of the system, or a call coming in. Nobody meant that as a jump.
+  #lost(e) {
+    this.fingers.delete(e.pointerId); if (!this.points || e.pointerId !== this.id) return;
+    this.points = null; if (this.state === 'ready') this.on.lost?.();
+  }
+
+  // A flight that never comes round level in time could only end in a crash, so it does not start.
+  #send(flight) {
+    if (!flight || this.on.allow?.(flight) === false) this.on.weak?.(flight); else if (!levels(flight).length) this.on.short?.(flight); else this.launch(flight);
   }
 
   /** What a stroke would do, seen from the way the board is facing. */
@@ -212,7 +228,7 @@ export class FlickInput {
     e.preventDefault();
     if (down && !e.repeat) { if (!this.hold) { this.hold = { at: this.now() }; this.on.touch?.(); } if (dir) this.hold.dir = dir; else this.hold.turn = turn; this.hold.cork = e.shiftKey; } else if (!down && this.hold) {
       const { dir: d, turn: r, cork, at } = this.hold; this.hold = null; const power = clamp((this.now() - at) / 0.8, 0.08, 1);
-      const f = this.#face(aimed(makeFlight({ zone: d ? (r ? 'both' : 'flip') : cork ? 'cork' : 'spin', dir: d, turn: r, power }), this.aim)); if (this.on.allow?.(f) !== false) this.launch(f); else this.on.weak?.(f);
+      const f = this.#face(aimed(makeFlight({ zone: d ? (r ? 'both' : 'flip') : cork ? 'cork' : 'spin', dir: d, turn: r, power }), this.aim)); this.#send(f);
     }
   }
 
@@ -313,7 +329,8 @@ export function swipeFault(f, id, opts = {}) {
 
 /** What to change next time. jump: what came of the last swipe. */
 export function coachFlick(jump, id, opts = {}) {
-  const want = parseId(id); if (!want) return ''; if (id === 'air') return jump.res.id === 'air' ? 'That is the one.' : 'Tap the board, do not swipe it.';
+  const want = parseId(id); if (!want) return '';
+  if (id === 'air') return jump.dropped ? 'Tap a second time to land it.' : jump.res.id === 'air' ? 'That is the one.' : 'Tap the board, do not swipe it.';
   const fault = swipeFault(jump.flight, id, opts); if (fault) return fault;
   const deg = degreesOf(want); const mark = markName({ deg, flips: want.spin ? 0 : want.flips });
   if (jump.dropped) return `Tap when the needle is on ${mark}.`;

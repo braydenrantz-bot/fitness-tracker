@@ -64,6 +64,11 @@ export function countUp(el, from, to, ms = 600, onStep) {
   requestAnimationFrame(step);
 }
 
+/** A row that runs off the side: turn a mouse wheel, and it moves along. */
+export function sideways(row) {
+  row.addEventListener('wheel', (e) => { if (row.scrollWidth <= row.clientWidth || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return; e.preventDefault(); row.scrollLeft += e.deltaY * (e.deltaMode ? 30 : 1); }, { passive: false }); return row;
+}
+
 /** A button that only fires when held, so catching the phone cannot press it. */
 export function holdable(el, ms, fire) {
   let raf = 0; let t0 = 0;

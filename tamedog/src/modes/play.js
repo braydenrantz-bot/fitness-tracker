@@ -62,6 +62,8 @@ class Controller {
       drag: (points) => this.#drag(points),
       allow: (f) => this.#allow(f),
       weak: (f) => { if (!f) this.#hint('Swipe harder, right across the board.'); this.#undrag(); },
+      short: (f) => { const want = this.#want; this.#hint((want && swipeFault(f, want, this.#rider)) || 'Swipe faster, to get it all the way round.'); this.#undrag(); },
+      lost: () => this.#undrag(),
       skip: () => { if (!this.over && performance.now() - this.shownAt > 200) this.#advance(); },
       launch: (f) => this.#launch(f), land: (j) => this.#land(j),
       hand: () => this.#hint('That one never left your hand. Let go of it!'), regrip: () => app.turnRound(!app.rig.flip),
@@ -71,7 +73,7 @@ class Controller {
     this.surface.addEventListener('pointerdown', () => { this.pressed = performance.now(); });
     const close = () => { if (this.phase === 'shown' && performance.now() - this.shownAt > 380) this.#advance(); };
     this.surface.addEventListener('click', () => { if (this.pressed > this.shownAt) close(); });
-    this.surface.addEventListener('keydown', (e) => { if (this.phase === 'shown' && (e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); close(); } });
+    this.surface.addEventListener('keydown', (e) => { if (this.phase === 'shown' && (e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); e.stopPropagation(); close(); } }); // or the same press would start the next jump
     this.el.addEventListener('keydown', (e) => { if (e.key === 'Escape' && control === 'flick') { if (this.asking) this.asking(); else this.#leave(); } });
   }
 
@@ -97,20 +99,25 @@ class Controller {
   /** The phone has been turned round in the player's hand. */
   turned(on) { if (this.control === 'throw') { this.switched = on; this.input.switched = on; if (this.phase === 'ready') this.#ready(); } }
 
-  pause() { if (this.phase === 'air' && this.control === 'flick') { this.input.disarm(); this.#ready(); } }
+  /** The page is put away, perhaps for good. */
+  pause() { if (this.over && !this.lesson) this.#finish(); else if (this.phase === 'air' && this.control === 'flick') { this.input.disarm(); this.#ready(); } }
 
   after(ms, f) { const id = setTimeout(() => { this.timers.delete(id); if (this.alive) f(); }, ms); this.timers.add(id); return id; }
   #clear() { this.timers.forEach(clearTimeout); this.timers.clear(); }
 
   /** The back button of the phone or the browser. With the phone in the air anything may brush the edge, so throwing takes two. */
   back() {
-    if (this.asking) this.asking(); else if (this.control === 'flick') this.#leave();
-    else if (performance.now() - this.wentBack < 2600) this.app.show(Home); else { this.wentBack = performance.now(); this.app.toast('Go back once more to leave.', 'back'); }
+    if (this.asking) this.asking(); else if (this.control === 'flick' || this.over) this.#leave();
+    else if (performance.now() - this.wentBack < 2600) this.#out(); else { this.wentBack = performance.now(); this.app.toast('Go back once more to leave.', 'back'); }
   }
+  get steps() { return this.control === 'throw' ? 2 : 1; }
+
+  /** Whichever way the player leaves, a run that is over counts and shows its results. */
+  #out() { if (this.over && !this.lesson) this.#finish(); else this.app.show(Home); }
 
   // A thumb finds the ✕ by accident sooner or later, so a run that has begun asks first.
   #leave() {
-    const n = this.run?.n || this.game?.log.length; if (this.asking) return; if (!n || this.over) { this.app.show(Home); return; }
+    const n = this.run?.n || this.game?.log.length; if (this.asking) return; if (!n || this.over) { this.#out(); return; }
     if (this.phase === 'air') this.pause(); const { input } = this; const was = input.state; if (this.phase === 'ready') input.disarm();
     const stay = h('button.btn.red', { onclick: () => this.asking() }, 'Keep riding');
     const box = h('div.over.hit', h('div.scrim', { onclick: () => this.asking() }), h('div.card.mid', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Leave this run?' }, h('h2', 'Leave this run?'),
@@ -132,7 +139,7 @@ class Controller {
 
   #buildHud() {
     const thrown = this.control === 'throw'; const quit = h('button.round.quit.hit', { 'aria-label': thrown ? 'Leave. Press and hold.' : 'Leave', 'data-hush': true }, raw(ICONS.close));
-    if (thrown) { holdable(quit, 750, () => this.app.show(Home)); quit.addEventListener('click', () => this.#hint('Hold the ✕ to leave.')); } else quit.addEventListener('click', () => this.#leave());
+    if (thrown) { holdable(quit, 750, () => this.#out()); quit.addEventListener('click', () => this.#hint('Hold the ✕ to leave.')); } else quit.addEventListener('click', () => this.#leave());
     this.mid = h('div.mid'); this.box = h('div.scorebox');
     this.hud.append(quit, this.mid, this.box); this.#paintHud();
   }
@@ -331,15 +338,20 @@ class Controller {
     let hold = out.hold || (flicked ? 5200 : 3600); if (!this.game && !j.bail && this.switched && !app.d.seen.switch) { app.d.seen.switch = true; app.store.save(); hold = 6500; this.#dogSays(flicked ? 'You landed tail first. That is riding switch, and it pays 20% more.' : 'I turned the picture round, because you are riding switch now. It pays 20% more.', 'stoked'); }
     this.phase = 'shown'; this.shownAt = performance.now(); if (!j.bail) this.layer.append(this.#shareButton({ ...j, points: out.points ?? basePoints(j.id) }));
     if (!out.over && this.control === 'throw' && !(this.game && (this.game.player.dog || this.handoff))) { const want = this.#want; this.input.arm({ stance: this.#stance(), switched: this.switched, grabs: this.#grabs, aim: want && parseId(want), storm: this.run?.storm ?? 1 }); } else if (flicked && !out.over) this.input.rest(); else this.input.disarm();
-    if (this.control === 'flick') this.after(700, () => { if (this.phase === 'shown') this.layer.append(h('div.hintline', out.over ? (this.lesson ? 'Tap to go on' : 'Tap for the results') : this.lesson ? (out.again ? 'Tap to try that again' : 'Tap for the next one') : 'Tap or swipe to ride on')); });
-    if (!this.lesson || this.control === 'throw') this.auto = this.after(hold, () => this.#advance());
+    if (this.control === 'flick') this.after(700, () => { if (this.phase === 'shown') this.layer.append(h('div.hintline', out.over ? (this.lesson ? 'Tap to go on' : 'Tap for the results') : this.lesson ? (out.again ? 'Tap to try that again' : 'Tap for the next one') : isDog ? 'Tap for your turn' : 'Tap or swipe to ride on')); });
+    this.hold = hold; this.#wait();
   }
 
-  #advance() { if (this.phase !== 'shown') return; if (this.asking) { this.auto = this.after(1500, () => this.#advance()); return; } this.#clear(); if (this.over) this.#finish(); else this.#next(); }
+  // The poster closes by itself after a while, except in a lesson on the screen.
+  #wait() { if (!this.lesson || this.control === 'throw') this.auto = this.after(this.hold, () => this.#advance()); }
+
+  #advance() { if (this.phase !== 'shown') return; if (this.asking || this.app.sheet) { this.auto = this.after(1500, () => this.#advance()); return; } this.#clear(); if (this.over) this.#finish(); else this.#next(); }
 
   #shareButton(jump) {
-    const path = { path: this.jump?.path, switched: jump.switched };
-    return h('button.round.share.hit', { 'aria-label': 'Share this poster', onclick: () => { clearTimeout(this.auto); this.timers.delete(this.auto); sharePoster(this.app, { jump, path: this.game?.player.dog ? null : path }); } }, raw(ICONS.share));
+    const path = this.game?.player.dog ? null : { path: this.jump?.path, switched: jump.switched }; const { card } = this; let busy = false;
+    // The game waits until the poster is sent, and then as long again as it would have.
+    const share = async () => { if (busy) return; busy = true; clearTimeout(this.auto); this.timers.delete(this.auto); try { await sharePoster(this.app, { jump, path }); } finally { busy = false; if (this.alive && this.card === card && this.phase === 'shown') this.#wait(); } };
+    return h('button.round.share.hit', { 'aria-label': 'Share this poster', onclick: share }, raw(ICONS.share));
   }
 
   /** small: a second line, like the date on a rubber stamp. */

@@ -1,7 +1,8 @@
 // Run before every release:  node tools/stamp.mjs
 // Prints the dog into index.html, where he shows before any script has arrived,
 // and into the page for lost visitors, which has no script at all. Then gives the
-// offline worker a new version if any game file changed, so players get the new set.
+// offline worker a new version if any game file changed, so players get the new
+// set. The host's rules count too: a kept page keeps the rules it came with.
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +19,7 @@ export function page(file = 'index.html') {
 
 export function version() {
   const sw = readFileSync(new URL('sw.js', root), 'utf8'); const list = [...sw.slice(sw.indexOf('const FILES'), sw.indexOf('];')).matchAll(/'([^']+)'/g)].map((m) => m[1]).filter((f) => f !== './').sort();
-  const hash = createHash('sha256').update(sw.replace(/const VERSION = '[^']*'/, '')); for (const f of list) hash.update(f).update(readFileSync(new URL(f, root)));
+  const hash = createHash('sha256').update(sw.replace(/const VERSION = '[^']*'/, '')); for (const f of [...list, '_headers']) hash.update(f).update(readFileSync(new URL(f, root)));
   return { now: /const VERSION = '([^']*)'/.exec(sw)[1], want: hash.digest('hex').slice(0, 10), sw };
 }
 
