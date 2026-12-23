@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FlickInput, LATE, coachFlick, flightAt, flipsIn, grabPoints, heightAt, howToFlick, judge, levels, makeFlight, markName, pathOf, readSwipe, strokeFor, swipeFault, timing, tolerance, windowsAt } from '../src/input/flick.js';
+import { FlickInput, LATE, coachFlick, flightAt, flipsIn, grabKeys, grabPoints, heightAt, howToFlick, howToKey, isMark, judge, keysFor, levels, makeFlight, markName, pathOf, reachOf, readSwipe, strokeFor, swipeFault, timing, tolerance, windowsAt } from '../src/input/flick.js';
 import { ThrowInput } from '../src/input/throw.js';
 import { classify, gradeLanding, grabFrom, grabSpots, inBook, parseId, trickName, ALL_IDS } from '../src/core/tricks.js';
 import { Store } from '../src/platform/store.js';
@@ -94,7 +94,7 @@ test('timing decides the landing, and the game can say by how much you missed', 
   const f = makeFlight({ zone: 'spin', turn: 1, power: 0.3, rate: 350 }); const { t } = levels(f)[0];
   const grade = (d) => { const g = judge(f, t + d); return g.landing || g.bail; };
   assert.deepEqual([0, 0.05, -0.05, 0.08, 0.15, -0.15, 0.2].map(grade), ['stomped', 'stomped', 'stomped', 'clean', 'sketchy', 'sketchy', 'edge']);
-  assert.equal(timing(judge(f, t + 0.004)), 'Dead on'); assert.equal(timing(judge(f, t + 0.05)), '0.05 s late'); assert.equal(timing(judge(f, t - 0.08)), '0.08 s early'); assert.equal(timing({ dropped: true }), 'No tap');
+  assert.equal(timing(judge(f, t + 0.004)), 'Dead on'); assert.equal(timing(judge(f, t + 0.05)), '0.05 s late'); assert.equal(timing(judge(f, t - 0.08)), '0.08 s early'); assert.equal(timing({ dropped: true }), 'Never tapped');
   assert.ok(heightAt(f, f.T / 2) > 1 && Math.abs(heightAt(f, f.T)) < 1e-9); assert.equal(flightAt(f, 0)[0], 1);
 });
 
@@ -202,7 +202,43 @@ test('the coach says what was wrong: the swipe first, then the tap', () => {
 
 const win = { handlers: {}, addEventListener(n, f) { (this.handlers[n] ||= new Set()).add(f); }, removeEventListener(n, f) { this.handlers[n]?.delete(f); }, fire(n, e) { this.handlers[n]?.forEach((f) => f(e)); } };
 globalThis.window ||= win; const rig = { el: win, w: 390, h: 844, glass: (e) => e, local: (e) => e };
-const key = (k, type = 'keydown') => win.fire(type, { type, key: k, preventDefault() {}, repeat: false });
+const key = (k, type = 'keydown', shiftKey = false) => win.fire(type, { type, key: k, shiftKey, preventDefault() {}, repeat: false });
+const KEY = { '←': 'ArrowLeft', '→': 'ArrowRight', '↑': 'ArrowUp', '↓': 'ArrowDown', A: 'a', D: 'd' };
+
+test('every trick has its keys, and doing what the game says about them lands it, for every rider', () => {
+  const TIMES = [[0.04, 0.1, 0.2], [0.4, 0.5, 0.65], [0.85, 1, 1.4]]; const SAYS = [/^Press /, /^Hold .+ for half a second, then let go\./, /^Hold .+ for a full second, then let go\./];
+  for (const id of ALL_IDS.filter((x) => x !== 'air')) for (const stance of ['regular', 'goofy']) for (const switched of [false, true]) {
+    const o = { stance, switched }; const { keys, hold } = keysFor(id, o); const words = howToKey(id, o); const want = parseId(id); const what = `${id}, ${stance}${switched ? ' switch' : ''}: ${words}`;
+    assert.match(words, SAYS[hold], what); assert.doesNotMatch(words, /\b(tap|click|swipe|finger)/i, what); for (const k of keys) assert.ok(words.includes(k), what);
+    assert.ok(words.endsWith(want.flips && !want.spin ? `Press space after ${['one flip', 'two flips', 'three flips'][want.flips - 1]}.` : `Press space to land on ${want.spin + 360 * want.flips}.`), what);
+    for (const held of TIMES[hold]) for (const aim of [null, want]) { // with the game asking for it or not
+      let t = 10; let out = null; const flick = new FlickInput({ rig, surface: win, on: { land: (j) => { out = j; } }, now: () => t }); flick.arm({ ...o, grabs: true, aim });
+      const press = keys.filter((k) => k !== 'Shift').map((k) => KEY[k]); const shift = keys.includes('Shift'); for (const k of press) key(k, 'keydown', shift); t += held; for (const k of press) { key(k, 'keyup', shift); t += 0.02; }
+      const mark = levels(flick.flight).find((l) => isMark(l, want)); assert.ok(mark, `${what} held ${held} s`); t = flick.t0 + mark.t + 0.03; key(' ');
+      assert.deepEqual([out.res.id, out.landing, flick.settle(out).grab], [id, 'stomped', null], `${what} held ${held} s`); flick.close(); win.handlers = {};
+    }
+  }
+  assert.match(howToKey('air'), /^Press space to pop it/); assert.deepEqual(keysFor('air').keys, ['Space']);
+});
+
+test('a key held down says what it has got to so far', () => {
+  let t = 10; const flick = new FlickInput({ rig, surface: win, on: {}, now: () => t }); const so = (...keys) => { flick.arm({ stance: 'regular', switched: false, grabs: true, aim: null }); keys.forEach((k) => key(k)); const t0 = t; const seen = [0.05, 0.5, 0.9].map((s) => { t = t0 + s; return reachOf(flick.charge, {}); }); keys.forEach((k) => key(k, 'keyup')); return seen; };
+  assert.equal(flick.charge, null); assert.deepEqual(so('ArrowLeft'), ['back1', 'back2', 'back3']); assert.deepEqual(so('ArrowLeft', 'a'), ['back1-fs-180', 'back2-fs-180', 'back3-fs-360']);
+  const spins = so('d').map((id) => parseId(id).spin); assert.ok(spins[0] >= 360 && spins[0] < spins[1] && spins[1] < spins[2] && spins[2] >= 1080, spins.join()); assert.equal(flick.charge, null, 'nothing is held in the air'); flick.close(); win.handlers = {};
+});
+
+test('every grab has the key that lies where its name does, and a key counts like a finger', () => {
+  for (const stance of ['regular', 'goofy']) for (const switched of [false, true]) {
+    const o = { stance, switched }; const keys = grabKeys(o); const [mx, my] = [rig.w / 2, rig.h * 0.475];
+    // [key, pressed at, let go at], in seconds from the mark
+    const grab = (...presses) => {
+      let t = 10; const flick = new FlickInput({ rig, surface: win, on: {}, now: () => t }); flick.arm({ ...o, grabs: true }); flick.launch(makeFlight({ zone: 'flip', dir: [-1, 0], power: 0.4 })); const at = 10 + levels(flick.flight)[0].t + 0.03;
+      for (const [when, k, type] of presses.flatMap(([k, a, b]) => [[a, k, 'keydown'], [b, k, 'keyup']]).sort((a, b) => a[0] - b[0])) { t = at + when; key(KEY[k], type); } t = at + 1.2; const got = flick.settle(flick.cur).grab; flick.close(); win.handlers = {}; return got;
+    };
+    for (const [id, [x, y]] of Object.entries(grabPoints(rig, o))) { assert.equal(keys[id], Math.abs(x - mx) < 1 ? (y < my ? '↑' : '↓') : y < my ? (x < mx ? '←' : '→') : x < mx ? 'A' : 'D', `${id} ${stance} ${switched}`); assert.equal(grab([keys[id], 0, 0.1]), id); }
+    assert.equal(grab([keys.melon, 0, 0.9]), 'method', 'held for a second'); assert.equal(grab(['←', 0, 0.1], ['→', 0.1, 0.2]), 'truck', 'one for each edge'); assert.equal(grab([keys.mute, 0, 0.1], [keys.melon, 0.4, 0.5]), 'mute', 'too late for the second');
+  }
+});
 
 test('the grab written on a spot is the grab you get there, riding either way', () => {
   for (const [w, h] of [[390, 844], [320, 568], [1280, 720]]) for (const stance of ['regular', 'goofy']) for (const switched of [false, true]) {
@@ -223,8 +259,8 @@ test('the grab written on a spot is the grab you get there, riding either way', 
 function table(over = {}) {
   const me = { t: 100, log: [], jump: null }; const surface = { on: {}, addEventListener(n, f) { this.on[n] = f; }, setPointerCapture() {} };
   const say = (n) => (...a) => { me.log.push(n); return over[n]?.(...a); };
-  me.input = new FlickInput({ rig, surface, on: { ...Object.fromEntries(['touch', 'drag', 'allow', 'launch', 'weak', 'lost', 'skip'].map((n) => [n, say(n)])), land: (j) => { me.log.push('land'); me.jump = j; } }, now: () => me.t }); me.input.map = board;
-  me.touch = (n, x, y, id = 1) => surface.on[`pointer${n}`]({ pointerId: id, x, y });
+  me.input = new FlickInput({ rig, surface, on: { ...Object.fromEntries(['touch', 'drag', 'allow', 'launch', 'weak', 'lost', 'skip', 'sweep'].map((n) => [n, say(n)])), land: (j) => { me.log.push('land'); me.jump = j; } }, now: () => me.t }); me.input.map = board;
+  me.touch = (n, x, y, id = 1, more = {}) => surface.on[`pointer${n}`]({ pointerId: id, x, y, ...more });
   me.swipe = (pts = stroke(0.45, 0, -0.45, 0)) => { const t0 = me.t; pts.forEach((p, i) => { me.t = t0 + p.t; me.touch(i ? 'move' : 'down', p.px, p.py); }); const e = pts.at(-1); me.touch('up', e.px, e.py); };
   return me;
 }
@@ -252,6 +288,17 @@ test('time can be slowed for a lesson without the flight jumping', () => {
 test('a swipe while the last trick is on show goes straight into the next one', () => {
   const g = table({ skip: () => g.input.arm(READY) }); g.input.arm(READY); g.input.rest(); g.swipe(); assert.equal(g.log.filter((x) => x === 'skip').length, 1); assert.equal(g.input.state, 'air'); assert.equal(g.input.flight.flip > 0, true);
   const h = table({ skip: () => h.input.arm(READY) }); h.input.arm(READY); h.input.rest(); h.touch('down', 195, 400); h.touch('up', 196, 401); assert.equal(h.log.includes('skip'), false, 'a tap is left to the page'); assert.equal(h.input.state, 'shown');
+});
+
+test('a mouse that sweeps over the board without its button is noticed, and nothing else is', () => {
+  const over = (buttons, ...s) => { const g = table(); g.input.arm(READY); for (const p of stroke(...s)) { g.t = 100 + p.t; g.touch('move', p.px, p.py, 1, { pointerType: 'mouse', buttons }); } return g.log.filter((x) => x === 'sweep').length; };
+  assert.equal(over(0, 0.6, 0, -0.6, 0), 1, 'across the middle'); assert.equal(over(0, -0.6, 1, 0.6, 1), 1, 'across the end'); assert.equal(over(0, 0, -0.9, 0, 0.9), 1, 'lengthwise');
+  assert.equal(over(0, 0.6, 0, -0.6, 0, 1500), 0, 'strolling over it'); assert.equal(over(0, 0.6, 0, 2, 0), 0, 'beside it'); assert.equal(over(1, 0.6, 0, -0.6, 0), 0, 'a button that was pressed somewhere else');
+  const g = table(); g.input.arm(READY); g.swipe(); for (const p of stroke(0.6, 0, -0.6, 0)) { g.t += 0.01; g.touch('move', p.px, p.py, 1, { pointerType: 'mouse', buttons: 0 }); } assert.equal(g.log.includes('sweep'), false, 'nor in the air');
+});
+
+test('a click on the board is told from a swipe that was too weak', () => {
+  const how = []; const g = table({ weak: (f, moved) => how.push([f, moved]) }); g.input.arm(READY); g.touch('down', 195, 400); g.touch('up', 196, 402); g.t += 1; g.swipe(stroke(0.1, 0, -0.05, 0, 700)); assert.deepEqual(how, [[null, false], [null, true]]);
 });
 
 test('a swipe the lesson does not want is handed back', () => {

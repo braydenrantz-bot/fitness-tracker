@@ -252,17 +252,20 @@ function gridGeometry(nx, nz, f, mark = 0) {
   return g;
 }
 
-export const KICKER = { z0: -2.2, z1: -7.4, h: 1.55, w0: 2.1, w1: 1.5 };
+// flag: how big the flags are; comb: metres across, which sets how fine the groomer's lines are.
+export const KICKER = { z0: -2.2, z1: -7.4, h: 1.55, w0: 2.1, w1: 1.5, flag: 1, comb: 14 };
+/** The jump a waiting board looks at on a wide screen, built where it stands. */
+export const BOOTER = { z0: 2.7, z1: 0.1, h: 0.95, w0: 1.75, w1: 1.25, flag: 0.62, comb: 3 };
 
-function kicker(mat) {
+function kicker(mat, { z0, z1, h, w0, w1, flag, comb }) {
   const g = new Group();
-  const { z0, z1, h, w0, w1 } = KICKER;
+  const combed = (o) => { const { uv } = o.attributes; for (let i = 0; i < uv.count; i++) uv.setX(i, (uv.getX(i) * comb) / 14); return o; };
   const top = (v) => h * Math.pow(v, 1.75);
   const at = (u, v) => {
     const z = z0 + (z1 - z0) * v; const w = w0 + (w1 - w0) * v; const x = (u * 2 - 1) * w;
     return [x, Math.max(groundY(x, z) + 0.004, groundY(0, z) + top(v)), z];
   };
-  g.add(new Mesh(gridGeometry(14, 26, at, 1), mat));
+  g.add(new Mesh(combed(gridGeometry(14, 26, at, 1)), mat));
   for (const s of [-1, 1]) {
     g.add(new Mesh(gridGeometry(6, 26, (u, v) => {
       const e = at(s < 0 ? 0 : 1, v); const spread = 0.15 + top(v) * 0.42;
@@ -279,8 +282,8 @@ function kicker(mat) {
   cloth.setAttribute('position', new Float32BufferAttribute([0, 0, 0, 0, -0.42, 0, 0.62, -0.17, 0.05], 3)); cloth.setIndex([0, 1, 2]);
   g.userData.flag = new MeshBasicMaterial({ side: DoubleSide }); g.userData.pole = new MeshBasicMaterial(); const marks = new Group();
   for (const s of [-1, 1]) {
-    const e = at(s < 0 ? 0 : 1, 0.985); const p = new Mesh(pole, g.userData.pole); p.position.set(e[0] + s * 0.10, e[1] + 0.62, e[2]); marks.add(p);
-    const f = new Mesh(cloth, g.userData.flag); f.position.set(e[0] + s * 0.10, e[1] + 1.45, e[2]); f.rotation.y = 0.9; marks.add(f);
+    const e = at(s < 0 ? 0 : 1, 0.985); const p = new Mesh(pole, g.userData.pole); p.position.set(e[0] + s * 0.10, e[1] + 0.62 * flag, e[2]); p.scale.setScalar(flag); marks.add(p);
+    const f = new Mesh(cloth, g.userData.flag); f.position.set(e[0] + s * 0.10, e[1] + 1.45 * flag, e[2]); f.scale.setScalar(flag); f.rotation.y = 0.9; marks.add(f);
   }
   g.add(marks); g.userData.marks = marks;
   return g;
@@ -421,8 +424,8 @@ export class World {
     this.snowMat = snowMaterial();
     const ground = new Mesh(gridGeometry(56, 72, (u, v) => { const x = (u - 0.5) * 60; const z = 12 - v * 46; return [x, groundY(x, z), z]; }), this.snowMat);
     s.add(ground);
-    this.kicker = kicker(this.snowMat);
-    s.add(this.kicker);
+    this.kicker = kicker(this.snowMat, KICKER); this.booter = kicker(this.snowMat, BOOTER);
+    s.add(this.kicker, this.booter);
     this.lift = chairlift();
     s.add(this.lift);
     this.flakes = snowfall(900);
@@ -485,7 +488,7 @@ export class World {
     f.col.value.fromArray(raw(id === 'powderday' ? '#ffffff' : k.paper));
     this.puff.material.uniforms.col.value.fromArray(raw(k.snow[0])); this.puff.material.uniforms.col2.value.fromArray(raw(k.snow[1]));
     this.lift.userData.tint(k.cable); this.field.material.color.set(k.snow[1]);
-    this.kicker.userData.flag.color.set(k.dye); this.kicker.userData.pole.color.set(k.cable);
+    for (const { userData: { flag, pole } } of [this.kicker, this.booter]) { flag.color.set(k.dye); pole.color.set(k.cable); }
     if (this.lit === null || Math.abs(bad - this.lit) > 0.2 || (!bad && this.lit)) { this.lit = bad; this.#environment(); }
   }
 

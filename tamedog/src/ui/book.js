@@ -1,11 +1,11 @@
 // The trickbook, set as a resort's trail report: a lamp lights for every trick
 // you have landed.
 
-import { h, raw, num, plural, calm, repaint, sideways } from './dom.js';
+import { h, raw, num, plural, calm, hand, repaint, sideways } from './dom.js';
 import { ICONS, SIGNS, SIGN_NAMES } from './icons.js';
 import { lockup } from './type.js';
 import { ALL_IDS, BOOK, GRABS, basePoints, grabSpots, howTo, inBook, nameParts, parseId, rating, trickName } from '../core/tricks.js';
-import { howToFlick } from '../input/flick.js';
+import { grabKeys, howToFlick, howToKey } from '../input/flick.js';
 import { idealPath } from '../core/sim.js';
 import { designById, boardPicture } from '../scene/designs.js';
 import { Home } from './home.js';
@@ -13,11 +13,12 @@ import { Home } from './home.js';
 // Where to put a finger, drawn on the player's own board.
 function grabMap(app) {
   const got = new Set(Object.values(app.d.tricks).flatMap((t) => t.grabs || [])); const spots = Object.fromEntries(Object.entries(grabSpots({ stance: app.d.stance })).map(([id, [x, y]]) => [id, [50 + 34 * x, 50 - 43 * y]]));
-  const tag = (id, where) => h(`div.tag.${where}`, h('b', GRABS[id].name), h('span', h(`i.lamp${got.has(id) ? '.on' : ''}`), `×${GRABS[id].mult}`));
+  const keys = !app.touch && grabKeys({ stance: app.d.stance });
+  const tag = (id, where) => h(`div.tag.${where}`, h('b', GRABS[id].name, keys && h('kbd', keys[id])), h('span', h(`i.lamp${got.has(id) ? '.on' : ''}`), `×${GRABS[id].mult}`));
   const side = (id) => (spots[id][0] > 50 ? 'r' : 'l'); const more = (id, text) => h('li', h('div.row', h(`i.lamp${got.has(id) ? '.on' : ''}`), h('i'), h(`span${got.has(id) ? '' : '.closed'}`, GRABS[id].name, h('small', text)), h('span.count', `×${GRABS[id].mult}`)));
-  return h('section', { 'data-sec': 'grabs' }, h('h3', 'Grabs'), h('p.blurb', app.control === 'throw' ? 'Catch the phone with a finger on one of these spots. It multiplies the trick.' : 'Tap one of these spots to land. It multiplies the trick.'),
+  return h('section', { 'data-sec': 'grabs' }, h('h3', 'Grabs'), h('p.blurb', app.control === 'throw' ? 'Catch the phone with a finger on one of these spots. It multiplies the trick.' : app.touch ? 'Tap one of these spots to land. It multiplies the trick.' : 'Click its name to land, or land with its key. It multiplies the trick.'),
     h('div.grabmap', tag('nose', 'top'), tag('melon', `front.${side('melon')}`), tag('mute', `front.${side('mute')}`), h('div.deck', { 'aria-hidden': 'true' }, boardPicture(designById(app.d.board), 220), Object.values(spots).map(([l, t]) => h('i', { style: { left: `${l}%`, top: `${t}%` } }))), tag('stale', `back.${side('stale')}`), tag('indy', `back.${side('indy')}`), tag('tail', 'bottom')),
-    h('ul', more('method', 'A Melon, held for a second'), more('truck', 'Two fingers, one on each edge')));
+    h('ul', more('method', 'A Melon, held for a second'), more('truck', app.touch ? 'Two fingers, one on each edge' : 'Two keys, one for each edge')));
 }
 
 export function Book(app, { at = null } = {}) {
@@ -47,7 +48,7 @@ export function Trick(app, first) {
     const L = lockup([{ text: p.pre, cap: 27 }, { text: p.big, cap: 66 }, { text: p.post, cap: 32 }], w, 5);
     sheet.replaceChildren(h('div', { role: 'heading', 'aria-level': '2', 'aria-label': trickName(id), 'data-focus': true, tabindex: '-1' }, L.el),
       h('div.meta', raw(SIGNS[rating(id)]), h('span', SIGN_NAMES[rating(id)]), h('span', { style: { opacity: .55 }, 'aria-hidden': 'true' }, '/'), h('span', `${num(basePoints(id))} points`)),
-      h('p', thr ? howTo(id, opts) : howToFlick(id, opts)),
+      h('p', (thr ? howTo : hand.now === 'keys' ? howToKey : howToFlick)(id, opts)),
       h('div.facts', { 'aria-label': 'Your record' }, t ? [h('span.on', `Landed ${num(t.n)}`), t.stomped ? h('span', `Stomped ${num(t.stomped)}`) : null, t.sw ? h('span', `Switch ${num(t.sw)}`) : null, t.grabs.map((g) => GRABS[g] && h('span', GRABS[g].name))] : h('span', 'Not landed yet')),
       h('div.pager', h('button.btn.line', { 'aria-label': 'Previous trick', onclick: () => step(-1) }, raw(ICONS.back)), h('button.btn.red', { onclick: () => app.play({ mode: 'free', target: id }) }, 'Practice this'), h('button.btn.line', { 'aria-label': 'Next trick', onclick: () => step(1) }, raw(ICONS.next))));
     const turn = parseId(id); app.stage.table(idealPath(turn, opts), { loop: 1.5 + 0.35 * (turn.flips + turn.spin / 360) }); layout();

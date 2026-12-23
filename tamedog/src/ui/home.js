@@ -19,6 +19,8 @@ const LINES = [
   ['Height is for show. Spin is for points.', 'still'], ['A wildcat? Where?', 'wide'], ['I have never once landed on my feet.', 'wince'], ['Good dog. That is me. I am the good dog.', 'stoked'],
 ];
 
+const WORDS = ['', 'one', 'two', 'three', 'four', 'five'];
+
 export function Home(app, { hello = false } = {}) {
   const d = app.d; const ctl = app.control; const best = d.best[ctl];
   const landed = Object.keys(d.tricks).filter(inBook).length; const pass = app.pass;
@@ -60,7 +62,7 @@ export function Home(app, { hello = false } = {}) {
   return {
     el, front: true,
     enter() {
-      app.stage.home(); nap(); if (hello) timer = setTimeout(() => say('Not bad. That is one. There are seventy more.', 'stoked'), 700);
+      app.stage.home(); nap(); if (hello) timer = setTimeout(() => say(landed ? `Not bad. That is ${WORDS[landed] || landed}. There are ${ALL_IDS.length - landed} more.` : `There are ${ALL_IDS.length} of them. Take your time.`, 'stoked'), 700);
       asks = setTimeout(offer, hello ? 4900 : app.install.how === 'android' ? 4000 : 1000); // Chrome on Android may still be about to hand over its question
     },
     installable() { if (app.install.how === 'ask' && !hello) offer(); },

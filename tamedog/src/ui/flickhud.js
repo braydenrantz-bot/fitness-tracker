@@ -2,7 +2,7 @@
 // names of the grabs.
 
 import { h } from './dom.js';
-import { LATE, grabPoints, isMark, levels, markName, windowsAt } from '../input/flick.js';
+import { LATE, grabKeys, grabPoints, isMark, levels, markName, windowsAt } from '../input/flick.js';
 
 const SUN = '#ffc22e';
 /** The harder the swipe, the more heads on the arrow. */
@@ -19,6 +19,17 @@ export function strokeIcon(stroke) {
   };
   const any = [{ from: [-0.42, 0], to: [0.42, 0] }, { from: [0.42, 0.9], to: [-0.42, 0.9] }];
   return `<svg class="aid" viewBox="0 0 54 54" aria-hidden="true"><rect x="19" y="3" width="16" height="48" rx="8" fill="none" stroke="currentColor" stroke-width="2.600"/><path d="M23.500 19.200h7M23.500 34.800h7" stroke="currentColor" stroke-width="3.400" stroke-linecap="round"/>${stroke ? arrow(stroke) : any.map((s) => arrow(s)).join('')}</svg>`;
+}
+
+/** The keys to press, drawn as keys. Without any: one that flips and one that spins. */
+export function keyIcon(keys = ['←', 'D']) {
+  if (keys[0] === 'Space') return `<svg class="aid" viewBox="0 0 54 54" aria-hidden="true"><rect x="2" y="15" width="50" height="25" rx="5" fill="none" stroke="currentColor" stroke-width="2.600"/><path d="M15 25v6h24v-6" fill="none" stroke="${SUN}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const w = keys.length > 1 ? 25 : 34; const cap = (k, i) => {
+    const x = (keys.length > 1 ? 1.5 + i * 26 : 10) + w / 2; const turn = { '→': 0, '↓': 90, '←': 180, '↑': 270 }[k]; const s = w / 34;
+    return `<rect x="${x - w / 2}" y="${27 - w / 2}" width="${w}" height="${w}" rx="${6 * s}" fill="none" stroke="currentColor" stroke-width="2.600"/>${k === 'Shift' ? `<path d="M0-9 9 0.500H4.200V8.500H-4.200V0.500H-9Z" transform="translate(${x} 26.700) scale(${s})" fill="none" stroke="${SUN}" stroke-width="3.400" stroke-linejoin="round"/>` : turn === undefined ? `<text x="${x}" y="27" dy=".36em" text-anchor="middle" fill="${SUN}" font-family="Barlow,sans-serif" font-weight="700" font-size="${22 * s}">${k}</text>`
+      : `<path d="M-9 0H9M2-7 9 0 2 7" transform="translate(${x} 27) rotate(${turn}) scale(${s})" fill="none" stroke="${SUN}" stroke-width="4.200" stroke-linecap="round" stroke-linejoin="round"/>`}`;
+  };
+  return `<svg class="aid" viewBox="0 0 54 54" aria-hidden="true">${keys.map(cap).join('')}</svg>`;
 }
 
 /** The stroke to make, drawn over the board on the snow. */
@@ -41,10 +52,10 @@ export class Guide {
   remove() { this.el.remove(); }
 }
 
-/** Names of the grabs, where a finger has to land for them. */
-export function grabLabels(rig, opts) {
-  const names = { nose: 'Nose', tail: 'Tail', mute: 'Mute', indy: 'Indy', melon: 'Melon', stale: 'Stale' };
-  return h('div.zones', { 'aria-hidden': 'true' }, Object.entries(grabPoints(rig, opts)).map(([id, [x, y]]) => h('span', { style: { left: `${x}px`, top: `${y}px` }, 'data-grab': id }, names[id])));
+/** Names of the grabs, where a finger has to land for them. keys: with the key for each. */
+export function grabLabels(rig, opts, keys = false) {
+  const names = { nose: 'Nose', tail: 'Tail', mute: 'Mute', indy: 'Indy', melon: 'Melon', stale: 'Stale' }; const cap = keys && grabKeys(opts); const edge = cap ? 60 : 0; // with its key a name is wider
+  return h('div.zones', { 'aria-hidden': 'true' }, Object.entries(grabPoints(rig, opts)).map(([id, [x, y]]) => h('span', { style: { left: `${Math.min(Math.max(x, edge), rig.w - edge)}px`, top: `${y}px` }, 'data-grab': id }, cap && h('kbd', cap[id]), names[id])));
 }
 
 /** The timing bar: a needle, and a mark for every time the board comes round level. */

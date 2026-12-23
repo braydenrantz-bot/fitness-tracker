@@ -27,6 +27,11 @@ function showText(app, title, text) {
   const me = sheet(app, title, h('h2', title), box, h('div.stack', h('button.btn.red', { onclick: () => me.close() }, 'Done'))); box.focus(); box.select();
 }
 
+/** The game itself, to open it somewhere else. */
+export async function shareGame(app) {
+  const url = linkFor('').replace(/#.*/, ''); if (await copy(url)) app.toast('Link copied. Send it to your phone.', 'check'); else showText(app, 'Open this on your phone', url);
+}
+
 export async function shareLine(app, { run, code }) {
   const url = linkFor(code); const text = `I scored ${num(run.total)} on a Park Lap in Tamedog. Best trick: ${run.best ? trickName(run.best.id, run.best.switched) : 'falling over'}. Beat it.`;
   if (navigator.share && app.touch) { try { await navigator.share({ title: 'Tamedog', text, url }); return; } catch (e) { if (e?.name === 'AbortError') return; } }

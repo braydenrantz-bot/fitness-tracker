@@ -47,6 +47,7 @@ export class Rig {
     ['--st', '--sr', '--sb', '--sl'].forEach((k, i) => s.setProperty(k, `${this.inset[i]}px`));
     this.el.dataset.shape = this.w / this.h > 0.95 ? 'wide' : 'tall';
     this.el.dataset.short = this.h < 700 ? 'yes' : 'no';
+    this.el.dataset.big = this.w >= 1500 && this.h >= 860 ? 'yes' : 'no'; // a whole desktop: larger lettering
     this.onLayout(this);
   }
 

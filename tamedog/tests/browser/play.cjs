@@ -89,6 +89,13 @@ async function swipe(p) {
 const slowly = (p) => p.evaluate(() => { const f = window.setTimeout; window.setTimeout = (g, ms, ...a) => f(g, ms * 20, ...a); });
 const now = (p) => p.evaluate(() => { const c = window.tamedog.screen; return { phase: c.phase, n: c.run?.n ?? c.game?.log.length }; });
 const beat = (p, id) => (id ? flick(p, id, { aim: true }) : flick(p, 'back1', { over: 180 })); // the trick to perfection, or a crash
+// The same with the keys the game names for a trick: hold them as long as it says, and land with the space bar.
+const KEYS = { '←': 'ArrowLeft', '→': 'ArrowRight', '↑': 'ArrowUp', '↓': 'ArrowDown', A: 'a', D: 'd', Shift: 'Shift' };
+async function keyed(p, id) {
+  await phase(p, 'ready'); const { keys, hold } = await p.evaluate(async (id) => { const c = window.tamedog.screen; window.__t = window.__t || 100; c.input.now = () => window.__t; return (await import('./src/input/flick.js')).keysFor(id, c.input); }, id);
+  for (const k of [...keys].sort((a, b) => b.length - a.length)) await p.keyboard.down(KEYS[k]); await p.evaluate((s) => { window.__t += s; }, [0.1, 0.5, 1][hold]); for (const k of keys) await p.keyboard.up(KEYS[k]); await phase(p, 'air');
+  await p.evaluate(async (id) => { const { levels, isMark } = await import('./src/input/flick.js'); const { parseId } = await import('./src/core/tricks.js'); const i = window.tamedog.screen.input; window.__t = i.t0 + levels(i.flight).find((x) => isMark(x, parseId(id))).t + 0.03; }, id); await p.keyboard.press('Space'); return poster(p);
+}
 const rideOn = async (p) => { await phase(p, 'shown'); await p.waitForTimeout(450); await p.mouse.click(p.viewportSize().width / 2, p.viewportSize().height * 0.42); };
 
 // ------------------------------------------------------------------------
@@ -160,13 +167,73 @@ test('swiping with a mouse: flips, spins, corks, grabs and a crash', async () =>
   const p = await open({ store: { ...READY, stats: { landed: 9 } } }); await button(p, /Park Lap/).click();
   for (const [id, o, name] of [['back1', {}, 'Backflip'], ['tame1', {}, 'Tamedog'], ['spin-fs-360', {}, 'Frontside 360'], ['front1', { spot: 'indy' }, 'Frontflip Indy'], ['cork-bs-720', {}, 'Backside Cork 720'], ['back1', { over: 180 }, 'Scorpion']]) { assert.equal(await flick(p, id, o), name); await rideOn(p); }
   await p.evaluate(() => { const i = window.tamedog.screen.input; i.now = () => performance.now() / 1000; }); await phase(p, 'ready');
-  await p.mouse.move(640, 300); await p.mouse.down(); await p.mouse.move(640, 306); await p.mouse.up(); await p.waitForTimeout(100); assert.match(await p.locator('.prompt').innerText(), /harder/i); await p.done();
+  for (const [far, says] of [[20, /Swipe harder/], [4, /Hold the button down/]]) { await p.mouse.move(640, 300); await p.mouse.down(); await p.mouse.move(640, 300 + far); await p.mouse.up(); await p.waitForTimeout(100); assert.match(await p.locator('.prompt').innerText(), says); } await p.done();
 });
 
 test('keyboard only: ride, land and move on', async () => {
   const p = await open({ store: READY }); await button(p, /Park Lap/).focus(); await p.keyboard.press('Enter'); await phase(p, 'ready');
   await p.evaluate(() => { const i = window.tamedog.screen.input; window.__t = 50; i.now = () => window.__t; }); await p.keyboard.down('ArrowLeft'); await p.evaluate(() => { window.__t += 0.35; }); await p.keyboard.up('ArrowLeft'); await phase(p, 'air');
   await p.evaluate(async () => { const { levels } = await import('./src/input/flick.js'); const i = window.tamedog.screen.input; window.__t = i.t0 + levels(i.flight)[0].t + 0.03; }); await p.keyboard.press('Space'); assert.equal(await poster(p), 'Backflip'); await p.waitForTimeout(500); await p.keyboard.press('Enter'); await phase(p, 'ready'); await p.done();
+});
+
+test('the first jumps on a keyboard: every card, label and hint speaks of keys, and the keys never go dead', async () => {
+  const p = await open(); const words = () => p.evaluate(() => document.getElementById('ui').innerText.replace(/\s+/g, ' ')); const fits = async (where) => assert.doesNotMatch(await words(), /\b(tap|tapped|click|clicked|swipe|finger|mouse)\b/i, where);
+  const on = async () => { await p.locator('.hintline').waitFor(); await fits('under the poster'); await p.keyboard.press('Space'); };
+  await button(p, 'Get on the lift').focus(); await p.keyboard.press('Enter'); await button(p, /Regular/).focus(); await p.keyboard.press('Enter'); await phase(p, 'ready');
+  assert.match(await p.locator('.prompt').innerText(), /Press ←\. Press space after one flip/); await fits('the first card'); await p.keyboard.press('d'); assert.match(await p.locator('.prompt').innerText(), /Not that one\. Press ←/); assert.equal((await now(p)).phase, 'ready');
+  for (const [id, name] of [['back1', 'Backflip'], ['back2', 'Double Backflip'], ['spin-bs-180', 'Backside 180']]) { await phase(p, 'ready'); await fits(`the card for ${name}`); assert.equal(await keyed(p, id), name); await on(); }
+  // A button that is pressed goes away, and the keyboard has to go back to the board by itself.
+  await button(p, 'Ride it').waitFor(); await p.keyboard.press('Enter'); await phase(p, 'ready'); assert.match(await p.locator('.prompt').innerText(), /Arrows flip it, A and D spin it/);
+  await p.keyboard.down('ArrowUp'); await p.waitForFunction(() => /Tamedog/.test(document.querySelector('.ask .live')?.innerText || ''), null, { timeout: 5000 }); await p.keyboard.up('ArrowUp'); await phase(p, 'air'); await p.keyboard.press('Space');
+  await phase(p, 'shown'); await p.waitForTimeout(450); await on(); await phase(p, 'ready'); assert.equal((await now(p)).n, 1); await p.done();
+});
+
+test('the first jump with a mouse: the game says to hold the button until that is understood', async () => {
+  const p = await open(); await button(p, 'Get on the lift').click(); await button(p, /Regular/).click(); await phase(p, 'ready'); const line = () => p.locator('.prompt span').innerText(); const hand = () => p.evaluate(() => getComputedStyle(document.querySelector('.play [role=application]')).cursor);
+  assert.match(await line(), /Hold the mouse button/); assert.equal(await hand(), 'grab');
+  const at = await p.evaluate(() => { const c = window.tamedog.screen; window.__t = 100; c.input.now = () => window.__t; return [[0.8, 0], [-0.8, 0], [0, 0]].map(([x, y]) => { const q = c.map.at(x, y); return [q.x, q.y]; }); });
+  const sweep = async () => { for (let i = 0; i <= 6; i++) { await p.evaluate(() => { window.__t += 0.02; }); await p.mouse.move(at[0][0] + ((at[1][0] - at[0][0]) * i) / 6, at[0][1]); } };
+  await sweep(); assert.equal(await line(), 'Hold the mouse button down while you swipe.'); await p.mouse.click(...at[2]); assert.equal(await line(), 'Hold the button down and swipe across the board.'); assert.equal((await now(p)).phase, 'ready');
+  assert.equal(await flick(p, 'back1'), 'Backflip'); assert.equal(await hand(), 'pointer'); await rideOn(p); await phase(p, 'ready'); const next = await line(); await sweep(); assert.equal(await line(), next, 'by now it is understood');
+  // Reaching for the keyboard changes the words, and going back to the mouse changes them back.
+  await p.keyboard.press('Shift'); await p.waitForFunction(() => /^Hold ←/.test(document.querySelector('.prompt span').innerText), null, { timeout: 5000 }); await p.mouse.move(5, 5); await p.mouse.down(); await p.mouse.up(); await p.waitForFunction((t) => document.querySelector('.prompt span').innerText !== t, 'Hold ←', { timeout: 5000 });
+  assert.equal(await flick(p, 'back2'), 'Double Backflip'); await p.done();
+});
+
+test('on a wide window the words stand beside the board, on a narrow one below it, and it can change while you wait', async () => {
+  const p = await open({ store: READY }); await p.evaluate(() => window.tamedog.play({ mode: 'free', target: 'back2-fs-540' })); await phase(p, 'ready');
+  const look = () => p.evaluate(() => { const c = window.tamedog.screen; const R = (s) => { const r = document.querySelector(s).getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom }; }; const at = (x, y) => c.map.at(x, y); return { card: R('.prompt'), label: R('.ask .chip'), head: R('.hud'), left: Math.min(at(-0.3, 1).x, at(-0.3, -1).x), top: at(0, 1).y, foot: at(0, -1).y, w: innerWidth, h: innerHeight }; });
+  for (const [width, height] of [[1280, 720], [1024, 768], [1920, 1080], [2560, 1080], [1280, 720]]) {
+    await p.setViewportSize({ width, height }); await p.waitForFunction((w) => window.tamedog.rig.w === w, width); const v = await look(); const what = `${width}x${height}`;
+    assert.ok(v.card.r < v.left - 10 && v.card.l > 10, `${what}: beside the board`); assert.ok(v.label.b < v.card.t && v.label.t > v.head.b, `${what}: the label on top of it`); assert.ok(v.foot < v.h && v.foot - v.top > v.h * 0.25, `${what}: a board of a good size`);
+    if (width !== 1280) continue; // and there it can be swiped
+    assert.equal(await flick(p, 'back2-fs-540'), 'Frontside Double Rodeo 1260'.replace('Rodeo', 'Cork')); await rideOn(p); await phase(p, 'ready'); await p.evaluate(() => { window.tamedog.play({ mode: 'free', target: 'back2-fs-540' }); }); await phase(p, 'ready');
+  }
+  for (const [width, height] of [[800, 600], [600, 900], [390, 844]]) {
+    await p.setViewportSize({ width, height }); await p.waitForFunction((w) => window.tamedog.rig.w === w, width); const v = await look(); const what = `${width}x${height}`;
+    assert.ok(v.card.t > v.foot - 30 && v.card.b < v.h, `${what}: below the board, foot ${v.foot}, card ${v.card.t}`); assert.ok(v.label.t >= v.head.b - 1 && v.label.b < v.top, `${what}: the label over it`);
+  }
+  assert.equal(await flick(p, 'back2-fs-540'), 'Frontside Double Cork 1260'); await p.done();
+});
+
+test('the names of the grabs keep clear of each other and of the timing bar, with and without their keys', async () => {
+  for (const [width, height] of [[320, 568], [390, 844], [800, 600], [1280, 720], [1920, 1080]]) {
+    const p = await open({ viewport: { width, height }, store: { ...READY, stats: { throws: 20, landed: 9 } } }); await button(p, /Park Lap/).click(); await phase(p, 'ready'); await p.evaluate(() => { window.__t = 100; window.tamedog.screen.input.now = () => window.__t; });
+    if (width > 390) { await p.keyboard.down('ArrowLeft'); await p.keyboard.down('a'); await p.evaluate(() => { window.__t += 0.5; }); await p.keyboard.up('ArrowLeft'); await p.keyboard.up('a'); } else await flick(p, 'back2-fs-540', { land: false }); await phase(p, 'air');
+    const boxes = await p.evaluate(() => [...document.querySelectorAll('.zones span'), document.querySelector('.gauge .word'), document.querySelector('.gauge'), document.querySelector('.hud .quit'), document.querySelector('.scorebox')].map((e) => { const r = e.getBoundingClientRect(); return [e.innerText.replace(/\s+/g, ' ') || e.className, r.left, r.top, r.right, r.bottom]; }));
+    assert.equal(boxes[6][0], 'Two flips'); assert.equal(boxes.slice(0, 6).every(([name]) => /^[←→↑↓AD] /.test(name)), width > 390, boxes.map((b) => b[0]).join());
+    for (const a of boxes.slice(0, 6)) { assert.ok(a[1] >= 4 && a[3] <= width - 4, `${a[0]} is on the screen at ${width}`); for (const b of boxes) if (a !== b) assert.ok(Math.max(a[1] - b[3], b[1] - a[3], a[2] - b[4], b[2] - a[4]) >= 3, `${a[0]} and ${b[0]} at ${width} x ${height}`); } await p.done();
+  }
+});
+
+test('on a wide poster the boards leave each other room', async () => {
+  for (const [width, height] of [[1024, 768], [1280, 720], [2000, 900]]) {
+    const p = await open({ viewport: { width, height }, store: READY });
+    for (const id of ['back1', 'back3', 'spin-fs-1080', 'back3-fs-540']) {
+      const gaps = await p.evaluate(async (id) => { const { idealPath } = await import('./src/core/sim.js'); const { parseId } = await import('./src/core/tricks.js'); const s = window.tamedog.stage; s.setFrame({ x: 0, y: 14, w: innerWidth, h: innerHeight * 0.63 }); s.poster(idealPath(parseId(id), {}), { duration: 0.01 }); while (!s.replay.landed) await new Promise((r) => requestAnimationFrame(r)); const g = s.ghosts.map((b) => b.position.clone()); return g.slice(1).map((q, i) => q.distanceTo(g[i])); }, id);
+      const long = 1.56; assert.ok(gaps.length >= 3, id); assert.ok(Math.min(...gaps) > long * 0.72, `${id} at ${width}: ${gaps.map((x) => (x / long).toFixed(2))} board lengths apart`);
+    } await p.done();
+  }
 });
 
 test('the space bar closes a poster without starting the next jump', async () => {
@@ -190,9 +257,9 @@ test('a whole game of S.N.O.W. against the dog', async () => {
   assert.match(await p.locator('.card h2').innerText(), /You beat the dog|The dog wins/); const s = await save(p); assert.equal(s.stats.runs, 1); await p.done();
 });
 
-test('two riders share a phone and it is always clear whose turn it is', async () => {
-  const p = await open({ store: READY }); await button(p, /S\.N\.O\.W/).click(); await button(p, /friend/).click(); await button(p, 'Start').click(); await phase(p, 'ready'); assert.match(await p.locator('.prompt').innerText(), /Rider 1: set a trick/);
-  assert.equal(await beat(p, 'back1'), 'Backflip'); await rideOn(p); await p.getByText('Pass it to Rider 2').waitFor(); await button(p, 'I am Rider 2').click(); await phase(p, 'ready'); assert.match(await p.locator('.ask').innerText(), /Match it: Backflip/);
+for (const [thing, o, card] of [['phone', { device: 'Pixel 7' }, 'Pass it to Rider 2'], ['computer', {}, 'Rider 2, you are up']]) test(`two riders share a ${thing} and it is always clear whose turn it is`, async () => {
+  const p = await open({ ...o, store: READY }); await button(p, /S\.N\.O\.W/).click(); await button(p, `Play a friend on this ${thing}`).click(); await p.getByText(`Two riders, one ${thing}`).waitFor(); await button(p, 'Start').click(); await phase(p, 'ready'); assert.match(await p.locator('.prompt').innerText(), /Rider 1: set a trick/);
+  assert.equal(await beat(p, 'back1'), 'Backflip'); await rideOn(p); await p.getByText(card).waitFor(); await button(p, 'I am Rider 2').click(); await phase(p, 'ready'); assert.match(await p.locator('.ask').innerText(), /Match it: Backflip/);
   await beat(p, null); assert.match(await p.locator('.poster').innerText(), /Rider 2 takes an S/); await p.done();
 });
 
@@ -433,6 +500,13 @@ test('paging through the trickbook keeps the keyboard on the button', async () =
 test('settings do what they say, and starting over needs two taps', async () => {
   const p = await open({ store: { ...READY, tricks: { back1: { n: 3, stomped: 1, sw: 0, grabs: [], first: 1 } } } }); await button(p, /Settings/).click(); await p.getByRole('switch', { name: 'Sound' }).click(); await button(p, 'Goofy').click(); await p.getByLabel('Name on challenges').fill('zoë!!'); await p.getByLabel('Name on challenges').blur(); let s = await save(p); assert.deepEqual([s.sound, s.stance, s.name], [false, 'goofy', 'ZOE']);
   await button(p, 'Start over').click(); assert.equal((await save(p)).tricks.back1.n, 3); await button(p, /Click again/).click(); await p.getByText('Your phone is the snowboard').waitFor(); s = await save(p); assert.deepEqual(s.tricks, {}); await p.done();
+});
+
+test('settings offer what this device can do, and nothing else', async () => {
+  const PHONE = [/Throw instead/, /^Vibration/, /Safety and setup again/]; const see = async (o, has, not) => { const p = await open({ ...o, store: READY }); await button(p, /Settings/).click(); await p.getByText('Shown on challenges you send').waitFor(); for (const t of has) assert.equal(await p.getByText(t).count(), 1, String(t)); for (const t of not) assert.equal(await p.getByText(t).count(), 0, String(t)); return p; };
+  const phone = await see({ device: 'iPhone 13', motion: true, permission: 'granted' }, [...PHONE, /never leaves your phone/], [/Copy link/]); await phone.done();
+  const p = await see({ context: { permissions: ['clipboard-read', 'clipboard-write'] } }, [/Copy link/, /Everything stays on this computer/], [...PHONE, /your phone\./, /finger/]);
+  await button(p, 'Copy link').click(); await p.getByText('Link copied. Send it to your phone.').waitFor(); assert.match(await p.evaluate(() => navigator.clipboard.readText()), /^https:\/\/[a-z.]+\/$/); await p.done();
 });
 
 for (const [who, o] of [['a phone', { device: 'Pixel 7' }], ['a desktop', {}]]) test(`a monkey on ${who} cannot break it`, async () => {

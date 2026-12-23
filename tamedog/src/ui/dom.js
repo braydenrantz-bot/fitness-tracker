@@ -4,9 +4,16 @@ import { coarse } from '../platform/rig.js';
 
 const SVG = /^\s*<svg/;
 
-// With a mouse there is nothing to tap, so every sentence says click instead.
-const CLICKS = { Tap: 'Click', tap: 'click', Tapped: 'Clicked', tapped: 'clicked' };
-const spoken = (s) => (coarse() ? s : s.replace(/\b[Tt]ap(ped)?\b/g, (w) => CLICKS[w]));
+/** What the player is using right now: touch, mouse or keys. */
+export const hand = { keys: false, get now() { return coarse() ? 'touch' : this.keys ? 'keys' : 'mouse'; } };
+if (typeof window !== 'undefined') {
+  window.addEventListener('pointerdown', () => { hand.keys = false; }, { capture: true });
+  window.addEventListener('keydown', (e) => { if (e.key !== 'Escape' && !e.metaKey && !e.ctrlKey && !e.altKey) hand.keys = true; }, { capture: true });
+}
+
+// On a computer there is nothing to tap, so every sentence says what to do instead.
+const WORDS = { mouse: { Tap: 'Click', tap: 'click', Tapped: 'Clicked', tapped: 'clicked' }, keys: { Tap: 'Press space', tap: 'press space', Tapped: 'Pressed', tapped: 'pressed' } };
+const spoken = (s) => { const w = WORDS[hand.now]; return w ? s.replace(/\b[Tt]ap(ped)?\b/g, (x) => w[x]) : s; };
 
 /** h('button.sign', { onclick, 'aria-label': 'x' }, 'text', child, [more]) */
 export function h(spec, props, ...kids) {

@@ -1,17 +1,17 @@
 // Playing: wait for a throw, show it as a poster, keep the score, repeat.
 // One controller runs Free Ride, Park Lap, Last Chair and S.N.O.W.
 
-import { h, raw, num, plural, countUp, holdable, calm } from '../ui/dom.js';
+import { h, raw, num, plural, countUp, holdable, calm, fill, hand } from '../ui/dom.js';
 import { ICONS, SIGNS } from '../ui/icons.js';
 import { lockup } from '../ui/type.js';
 import { dogHeadSVG } from '../ui/dog.js';
-import { Gauge, Guide, grabLabels, strokeIcon } from '../ui/flickhud.js';
+import { Gauge, Guide, grabLabels, keyIcon, strokeIcon } from '../ui/flickhud.js';
 import { ALL_IDS, BAILS, GRABS, LANDINGS, basePoints, coach, howTo, inBook, nameParts, parseId, rating, trickName } from '../core/tricks.js';
 import { idealPath, withRates } from '../core/sim.js';
 import { FLOW_MAX, MONEY_MULT, NEW_TRICK, Run } from '../game/rules.js';
 import { LETTERS, Snow, dogLine, dogThrow, formAfter } from '../game/snow.js';
 import { ThrowInput } from '../input/throw.js';
-import { FLIPS, FlickInput, LATE, coachFlick, flightAt, heightAt, howToFlick, promise, strokeFor, swipeFault, timing } from '../input/flick.js';
+import { FLIPS, FlickInput, LATE, coachFlick, flightAt, heightAt, howToFlick, howToKey, keysFor, promise, reachOf, strokeFor, swipeFault, timing } from '../input/flick.js';
 import { sharePoster } from '../platform/share.js';
 import { Results, SnowResult } from '../ui/results.js';
 import { Home } from '../ui/home.js';
@@ -25,7 +25,7 @@ const THROW_AID = '<svg class="aid" viewBox="0 0 54 54" aria-hidden="true"><path
 const LESSONS = {
   throw: [{ id: 'spin-bs-180' }],
   flick: [
-    { id: 'back1', slow: 0.1, title: 'Swipe the board', line: 'Follow the arrow. That sends it off the jump.' },
+    { id: 'back1', slow: 0.1, title: 'Swipe the board', line: 'Follow the arrow. That sends it off the jump.', mouse: (key) => `Hold the mouse button and swipe along the arrow, or press ${key}.`, keys: 'Send it off the jump' },
     { id: 'back2', slow: 0.3, title: 'Now twice round', line: 'The same swipe, faster.' },
     { id: 'spin-bs-180', slow: 0.4, title: 'Now a spin', line: 'Swipe across the end instead of the middle.' },
   ],
@@ -60,7 +60,8 @@ class Controller {
       touch: () => { this.#showOff(null); app.stage.nudge(-0.5); app.sound.play('grip'); },
       drag: (points) => this.#drag(points),
       allow: (f) => this.#allow(f),
-      weak: (f) => { if (!f) this.#hint('Swipe harder, all the way across.'); this.#undrag(); },
+      weak: (f, moved) => { if (!f) this.#hint(moved ? 'Swipe harder, all the way across.' : hand.now === 'mouse' ? 'Hold the button down and swipe across the board.' : 'A tap will not do it. Swipe all the way across.'); this.#undrag(); },
+      sweep: () => { if (!app.d.stats.throws) this.#hint('Hold the mouse button down while you swipe.'); },
       lost: () => this.#undrag(),
       // A swipe goes from the last poster straight into the next jump, but a trick to be matched has to be seen first.
       skip: () => { if (!this.over && (this.game?.phase !== 'match' || this.game.player.dog || performance.now() - this.shownAt > 500)) this.#advance(); },
@@ -121,7 +122,7 @@ class Controller {
     if (this.phase === 'air') this.pause(); const { input } = this; const was = input.state; if (this.phase === 'ready') input.disarm();
     const stay = h('button.btn.red', { onclick: () => this.asking() }, 'Keep riding');
     const box = h('div.over.hit', h('div.scrim', { onclick: () => this.asking() }), h('div.card.mid', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Leave this run?' }, h('h2', 'Leave this run?'),
-      h('p', this.run ? `${num(this.run.total)} points after ${plural(n, 'jump')}. They will not be kept.` : 'The game is not over. Leaving hands it to nobody.'), h('div.stack', stay, h('button.btn.quiet', { onclick: () => this.app.show(Home) }, 'Leave'))));
+      h('p', this.run ? `${num(this.run.total)} points after ${plural(n, 'jump')}. They will not be kept.` : 'The game is not over. Nobody wins if you leave.'), h('div.stack', stay, h('button.btn.quiet', { onclick: () => this.app.show(Home) }, 'Leave'))));
     this.asking = () => { this.asking = null; box.remove(); if (this.phase === 'ready' && was !== 'off') this.#ready(); this.surface.focus({ preventScroll: true }); };
     this.el.append(box); stay.focus({ preventScroll: true });
   }
@@ -129,11 +130,15 @@ class Controller {
   layout() {
     const { rig, stage } = this.app; const [st, , sb] = rig.inset; const f = (y, bottom) => stage.setFrame({ x: 0, y, w: rig.w, h: Math.max(200, rig.h - y - bottom) });
     if (this.phase === 'ready' || this.phase === 'wait' || (this.phase === 'air' && this.control === 'throw')) {
-      f(this.ask.childElementCount ? st + 40 : 0, this.prompt ? this.prompt.offsetHeight + 28 + sb : 30); // leave the jump in view below the label
+      const roomy = rig.w >= 960 && rig.w / rig.h >= 1.3; this.el.classList.toggle('roomy', roomy); // the words stand beside the board then, and the picture gets the whole height
+      this.#fitLabel(); if (roomy) f(0, 26); else f(this.ask.childElementCount ? st + 40 : 0, this.prompt ? this.prompt.offsetHeight + 28 + sb : 30); // leave the jump in view below the label
       this.map = stage.deckMap(); this.input.map = this.map; this.guide?.place(this.map, rig);
     } else if (this.phase === 'air' || this.phase === 'verdict') f(58 + st, 118 + sb);
     else if (this.card) this.#placePoster();
   }
+
+  // Beside the board the label stands on the card, however many lines that has.
+  #fitLabel() { if (this.prompt) this.el.style.setProperty('--card', `${this.prompt.offsetHeight}px`); }
 
   // ---- heads-up display --------------------------------------------------
 
@@ -157,12 +162,16 @@ class Controller {
     if (r) this.box.replaceChildren(this.scoreEl = h('b', num(this.shownTotal ?? r.total)), h('small', flow(r.flow))); else if (this.free) this.box.replaceChildren(h('small', `${Object.keys(this.app.d.tricks).filter(inBook).length} of ${ALL_IDS.length} landed`));
   }
 
-  #hint(text) { if (!this.alive) return; if (this.prompt && this.phase === 'ready') this.prompt.querySelector('span').textContent = text; else this.app.toast(text, 'board'); }
+  #hint(text) {
+    if (!this.alive) return; if (!this.prompt || this.phase !== 'ready') { this.app.toast(text, 'board'); return; }
+    const line = this.prompt.querySelector('span'); const was = line.textContent; fill(line, text); this.#fitLabel(); if (was === line.textContent && !calm()) line.animate([{ opacity: 0.2 }, { opacity: 1 }], 350); // said before: say it again
+  }
 
   // ---- getting ready -----------------------------------------------------
 
   #stance() { return this.game?.player.stance || this.app.d.stance; }
   get #rider() { return { stance: this.stance, switched: this.switched }; }
+  get #keys() { return this.control === 'flick' && hand.now === 'keys'; }
   get #grabs() { const { d } = this.app; return d.grabs && (this.control === 'throw' || d.stats.landed >= GRABS_AFTER); }
   get #storm() { return (this.run || this.game)?.storm ?? 1; }
   get #want() { return this.game?.phase === 'match' ? this.game.target.id : this.free ? this.target : null; }
@@ -174,11 +183,14 @@ class Controller {
     return this.#ready();
   }
 
+  // A button that goes away takes the keyboard with it: give it back to the board.
+  #refocus() { if (!this.el.contains(document.activeElement)) this.surface.focus({ preventScroll: true }); }
+
   // The board at the top of the run-in, dressed for whoever is up.
   #setOut(phase) {
     const { app } = this; const { stage } = app; this.#weather(); this.news?.remove(); this.news = null; this.phase = phase; this.card = null; this.prompt = null; this.guide = null; this.naming = null; this.stance = this.#stance();
     stage.setStance(this.stance); if (this.game) app.wear(this.game.player.board || app.d.board);
-    this.el.classList.remove('on-dog'); this.el.classList.add('deck'); stage.switched = this.switched; stage.deck(); this.#paintHud();
+    this.el.classList.remove('on-dog'); this.el.classList.add('deck'); this.surface.style.cursor = phase === 'ready' ? '' : 'default'; stage.switched = this.switched; stage.deck(); this.#paintHud();
   }
 
   // The weather only turns between two shots.
@@ -188,12 +200,17 @@ class Controller {
   #tell(text) { this.after(1500, () => { this.app.sound.play('close'); this.news = this.app.toast(text, 'flake'); }); }
 
   #ready() {
-    const { app } = this; this.#setOut('ready'); const want = this.#want; const o = this.#rider; const thrown = this.control === 'throw';
-    this.#askFor(); const [title, line] = this.#words(want, o);
-    this.prompt = h('div.prompt', h('b', title), h('span', line), raw(thrown ? THROW_AID : strokeIcon(want && strokeFor(want, o))));
-    this.layer.replaceChildren(this.#stanceChip(), this.prompt); this.layout();
+    this.#setOut('ready'); const want = this.#want; const o = this.#rider;
+    this.#askFor(); this.prompt = this.#card(want, o);
+    this.layer.replaceChildren(this.#stanceChip(), this.prompt); this.#refocus(); this.layout();
     this.input.arm({ ...o, grabs: this.#grabs, aim: want ? parseId(want) : null, storm: this.#storm });
     if (want) this.#showOff(want);
+  }
+
+  // What to do now, in the words of whatever is in use: a finger, a mouse or the keys.
+  #card(want, o) {
+    this.spoke = hand.now; const [title, line] = this.#words(want, o);
+    return h('div.prompt', h('b', title), h('span', line), raw(this.control === 'throw' ? THROW_AID : this.#keys ? keyIcon(want ? keysFor(want, o).keys : undefined) : strokeIcon(want && strokeFor(want, o))));
   }
 
   // Act the trick out over the jump and draw the swipe for it.
@@ -224,13 +241,15 @@ class Controller {
 
   #words(want, o) {
     const thrown = this.control === 'throw'; const me = this.game?.player.name === 'You'; const step = this.#step; const n = this.run?.n || 0;
-    if (step?.title) return [step.title, step.line];
-    if (want) return [!this.game ? 'How to do it' : me ? 'Your turn' : `${this.game.player.name}, your turn`, thrown ? howTo(want, o) : howToFlick(want, o)];
+    const keys = this.#keys; const mouse = hand.now === 'mouse'; const how = want && (thrown ? howTo : keys ? howToKey : howToFlick)(want, o);
+    if (step?.title) return [(keys && step.keys) || step.title, keys ? how : mouse && step.mouse ? step.mouse(keysFor(want, o).keys[0]) : step.line];
+    if (want) return [!this.game ? 'How to do it' : me ? 'Your turn' : `${this.game.player.name}, your turn`, how];
     if (this.game) return [me ? 'Set a trick' : `${this.game.player.name}: set a trick`, 'Anything you land, they have to match.'];
     if (thrown) return ['Throw it', !n ? 'Hold it flat, screen up. Low and spinny beats high.' : n > 1 && this.app.d.grabs && !Object.values(this.app.d.tricks).some((t) => t.grabs?.length) ? 'Catch it with a finger on an edge of the glass and you get a grab.' : 'Whenever you are ready. A new trick each time builds flow.'];
-    if (n === 2 && this.#grabs && !Object.values(this.app.d.tricks).some((t) => t.grabs?.length)) return ['Try a grab', 'Land with your finger on one of the names round the edge.'];
-    if (n === 4 && !Object.keys(this.app.d.tricks).some((id) => { const t = parseId(id); return t?.flips && t.spin; })) return ['Flip and turn', 'Swipe over a foot. Harder makes more flips, a later tap more turn.'];
-    return ['Swipe the board', n > 1 ? 'Middle flips it, ends spin it. New tricks build flow.' : this.app.touch ? 'Through the middle flips it. Across an end spins it.' : 'Through the middle flips it, across an end spins it. Arrow keys, A and D work too.'];
+    if (n === 2 && this.#grabs && !Object.values(this.app.d.tricks).some((t) => t.grabs?.length)) return ['Try a grab', { touch: 'Land with your finger on one of the names round the edge.', mouse: 'Click one of the names round the edge as you land.', keys: 'Land with one of the keys round the edge instead of space.' }[hand.now]];
+    if (n === 4 && !Object.keys(this.app.d.tricks).some((id) => { const t = parseId(id); return t?.flips && t.spin; })) return ['Flip and turn', keys ? 'Press an arrow together with A or D. Hold for more flips, land later for more turn.' : 'Swipe over a foot. Harder makes more flips, a later tap more turn.'];
+    if (keys) return ['Pick your trick', n > 1 ? 'Arrows flip it, A and D spin it. New tricks build flow.' : 'Arrows flip it, A and D spin it. Hold for more, let go to send it, then land with space.'];
+    return ['Swipe the board', n > 1 ? 'Middle flips it, ends spin it. New tricks build flow.' : mouse ? 'Through the middle flips it, across an end spins it. Or use the arrow keys, A and D, and land with space.' : 'Through the middle flips it. Across an end spins it.'];
   }
 
   #stanceChip() {
@@ -245,14 +264,15 @@ class Controller {
     const { rig } = this.app; const now = points[points.length - 1].t; const p = points.filter((q) => now - q.t < 0.22);
     if (!this.tr) { this.layer.insertAdjacentHTML('beforeend', `<svg class="trace" viewBox="0 0 ${rig.w} ${rig.h}" aria-hidden="true"><path fill="none" stroke="#ffc22e" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" opacity=".95"/></svg>`); this.tr = this.layer.lastElementChild; }
     this.tr.firstElementChild.setAttribute('d', `M${p.map((q) => `${q.px.toFixed(1)} ${q.py.toFixed(1)}`).join('L')}`);
-    const f = this.input.read(points); const id = f && promise(f, this.#rider); if (!id || id === this.naming) return;
-    this.naming = id; this.ask.replaceChildren(h('div.chip.live', raw(SIGNS[rating(id)]), h('span', trickName(id))));
+    const f = this.input.read(points); if (f) this.#name(promise(f, this.#rider));
   }
+
+  #name(id) { if (id === this.naming) return; this.naming = id; this.ask.replaceChildren(h('div.chip.live', raw(SIGNS[rating(id)]), h('span', trickName(id)))); }
 
   #undrag() { this.tr?.remove(); this.tr = null; this.naming = null; if (this.phase === 'ready') { this.#askFor(); if (this.#want) this.#showOff(this.#want); } }
 
   // In a lesson only the right swipe takes off, so a first jump cannot go wrong before it starts.
-  #allow(f) { const fault = this.lesson && swipeFault(f, this.target, this.#rider); if (fault) this.#hint(fault); return !fault; }
+  #allow(f) { const fault = this.lesson && swipeFault(f, this.target, { ...this.#rider, keys: this.#keys }); if (fault) this.#hint(fault); return !fault; }
 
   #sway(s) { const g = 9.81; const k = this.switched ? -1 : 1; this.app.stage.tilt = [Math.max(-1, Math.min(1, (s.a[0] / g) * 1.6 * k)), Math.max(-1, Math.min(1, (s.a[1] / g) * 1.2 * k))]; }
 
@@ -264,11 +284,15 @@ class Controller {
     const want = this.#want; this.flight = f; this.prompt = null; this.tr = null; this.half = 0; this.el.classList.remove('deck'); app.stage.air(0.24);
     this.gauge = new Gauge(f, { storm: this.input.storm, aim: want && parseId(want), only: !!this.lesson });
     if (f.steps && !this.lesson) this.gauge.say(FLIPS[f.flips].replace(/^./, (c) => c.toUpperCase())); // over a foot this is what the strength of a swipe decides
-    this.ask.replaceChildren(); this.layer.replaceChildren(this.#grabs ? grabLabels(app.rig, this.#rider) : '', this.gauge.el); this.layout();
+    this.ask.replaceChildren(); this.layer.replaceChildren(this.#grabs ? grabLabels(app.rig, this.#rider, this.#keys) : '', this.gauge.el); this.#refocus(); this.layout();
   }
 
   frame() {
-    if (this.phase !== 'air' || this.control !== 'flick') return;
+    if (this.control !== 'flick') return;
+    if (this.phase === 'ready') { // a key held down says how far it goes by now, and a change from mouse to keys changes the words
+      const f = this.input.charge; if (f) this.#name(reachOf(f, this.#rider)); else if (this.prompt && this.spoke !== hand.now && !this.input.points) { const card = this.#card(this.#want, this.#rider); this.prompt.replaceWith(card); this.prompt = card; this.#fitLabel(); }
+    }
+    if (this.phase !== 'air') return;
     const f = this.flight; const t = Math.min(this.input.aloft, f.T + LATE); const u = Math.min(t, f.T);
     this.app.stage.setAir(flightAt(f, u), Math.max(0, heightAt(f, u)), this.gauge.near(t)); this.gauge.set(t);
     const half = Math.floor((Math.abs(f.flip || f.spin) * t) / 180); if (half > this.half) { this.half = half; this.app.sound.play('spin', f.power); }
@@ -328,12 +352,12 @@ class Controller {
   #setCard(lines) { this.card.lines = lines; this.card.key = lines.map((l) => l.text).join('|'); this.#placePoster(); }
 
   #placePoster() {
-    const { rig, stage } = this.app; const c = this.card; if (!c) return; const wide = rig.el.dataset.shape === 'wide'; const short = rig.h < 700;
-    const width = wide ? Math.min(640, rig.w * 0.5) : Math.min(rig.w - 36, 560); const k = wide ? Math.min(1.15, Math.max(0.62, rig.h / 860)) : (short ? 0.80 : 1) * Math.min(1.25, Math.max(0.85, width / 354));
+    const { rig, stage } = this.app; const c = this.card; if (!c) return; const wide = rig.el.dataset.shape === 'wide'; const short = rig.h < 700; const big = rig.el.dataset.big === 'yes';
+    const width = wide ? Math.min(big ? 860 : 640, rig.w * 0.5) : Math.min(rig.w - 36, 560); const k = wide ? Math.min(big ? 1.5 : 1.15, Math.max(0.62, rig.h / 860)) : (short ? 0.80 : 1) * Math.min(1.25, Math.max(0.85, width / 354));
     const L = lockup(c.lines.map((l) => ({ ...l, cap: l.cap * k })), width);
     c.el.replaceChildren(...[L.el, c.extra].filter(Boolean));
     // Room for the score, the dog if he has something to say, and the line at the foot.
-    const dog = this.game?.players.some((p) => p.dog); const said = c.extra?.querySelector('.dogsays') ? c.extra.offsetHeight + 62 : 0; const below = Math.max(said, wide ? (dog ? 162 : 104) : short ? (dog ? 160 : 118) : dog ? 174 : 158); const top = Math.round(rig.h - rig.inset[2] - below - L.height);
+    const dog = this.game?.players.some((p) => p.dog); const said = c.extra?.querySelector('.dogsays') ? c.extra.offsetHeight + 62 : 0; const below = Math.max(said, wide ? (dog ? 162 : big ? 132 : 104) : short ? (dog ? 160 : 118) : dog ? 174 : 158); const top = Math.round(rig.h - rig.inset[2] - below - L.height);
     Object.assign(c.el.style, { left: '0', right: '0', width: 'auto', top: `${top}px`, padding: `0 ${(rig.w - width) / 2}px` });
     c.width = width; const roof = (wide ? 14 : short ? 58 : 84) + rig.inset[0]; stage.setFrame({ x: 0, y: roof, w: rig.w, h: top - roof + 5 }); this.#placeStamps();
   }
@@ -356,7 +380,7 @@ class Controller {
     let hold = out.hold || (flicked ? 5200 : 3600); if (!this.game && !j.bail && this.switched && !app.d.seen.switch) { app.d.seen.switch = true; app.store.save(); hold = 6500; this.#dogSays(flicked ? 'You landed tail first. That is riding switch, and it pays 20% more.' : 'I turned the picture round, because you are riding switch now. It pays 20% more.', 'stoked'); }
     this.phase = 'shown'; this.shownAt = performance.now(); if (!j.bail) this.layer.append(this.#shareButton({ ...j, points: out.points ?? basePoints(j.id) }));
     if (!out.over && this.control === 'throw' && !(this.game && (this.game.player.dog || this.handoff))) { const want = this.#want; this.input.arm({ stance: this.#stance(), switched: this.switched, grabs: this.#grabs, aim: want && parseId(want), storm: this.#storm }); } else if (this.control === 'flick' && !out.over) this.input.rest(); else this.input.disarm();
-    if (this.control === 'flick') this.after(700, () => { if (this.phase === 'shown') this.layer.append(h('div.hintline', out.over ? (this.lesson ? 'Tap to go on' : 'Tap for the results') : this.lesson ? (out.again ? 'Tap to try that again' : 'Tap for the next one') : isDog ? 'Tap or swipe for your turn' : 'Tap or swipe to ride on')); });
+    if (this.control === 'flick') this.after(700, () => { if (this.phase === 'shown') this.layer.append(h('div.hintline', out.over ? (this.lesson ? 'Tap to go on' : 'Tap for the results') : this.lesson ? (out.again ? 'Tap to try that again' : 'Tap for the next one') : `${this.#keys ? 'Tap' : 'Tap or swipe'} ${isDog ? 'for your turn' : 'to ride on'}`)); });
     this.hold = hold; this.#wait();
   }
 
@@ -392,7 +416,7 @@ class Controller {
   #tip(j) { return `${this.control === 'flick' && !this.jump.dropped ? `${timing(this.jump)}. ` : ''}${BAILS[j.bail].tip}`; }
 
   #scoreFree(j, isNew) {
-    const want = this.target; const o = { stance: this.stance, switched: j.switched }; const hit = !j.bail && j.id === want; const flicked = this.control === 'flick'; let over = false; let again = false; let note;
+    const want = this.target; const o = { stance: this.stance, switched: j.switched, keys: this.#keys }; const hit = !j.bail && j.id === want; const flicked = this.control === 'flick'; let over = false; let again = false; let note;
     if (flicked) note = `${j.bail ? `${this.#tip(j)} ` : ''}${coachFlick(this.jump, want, o)}`;
     else note = j.bail ? `${BAILS[j.bail].tip} ${j.id !== want ? coach(j.res, want, o) : ''}` : hit && isNew ? 'That is the one.' : coach(j.res, want, o);
     if (this.lesson) {
@@ -435,7 +459,7 @@ class Controller {
 
   #welcome() { this.#waitFor('Your first Park Lap', 'Eight jumps, any trick you like. Doing the same one again pays less each time. A new one builds your flow, and flow multiplies everything.', h('button.btn.red', { onclick: () => this.#ready() }, 'Ride it'), h('button.btn.quiet', { onclick: () => this.app.show(Home, { hello: true }) }, 'Look around first')); }
 
-  #handOver() { const g = this.game; this.#waitFor(`Pass it to ${g.player.name}`, g.phase === 'match' ? `Match the ${trickName(g.target.id)} or take a letter.` : 'Set any trick you like.', h('button.btn.red', { onclick: () => this.#ready() }, `I am ${g.player.name}`)); }
+  #handOver() { const g = this.game; this.#waitFor(this.app.touch ? `Pass it to ${g.player.name}` : `${g.player.name}, you are up`, g.phase === 'match' ? `Match the ${trickName(g.target.id)} or take a letter.` : 'Set any trick you like.', h('button.btn.red', { onclick: () => this.#ready() }, `I am ${g.player.name}`)); }
 
   #dogTurn() {
     const { app } = this; const g = this.game; this.phase = 'dog'; this.handoff = false; this.#weather(); if (this.control === 'flick') { this.switched = false; this.input.watch(); } else this.input.disarm(); app.stage.switched = false; this.#paintHud();

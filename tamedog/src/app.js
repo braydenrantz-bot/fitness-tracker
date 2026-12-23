@@ -85,8 +85,8 @@ export class App {
     this.screen = s; this.shownAt = performance.now();
     this.ui.insertBefore(s.el, this.toasts);
     s.enter?.(); this.rig.layout(); this.markTrail(); // measured afresh: a home-screen app can start before iOS knows its size
-    // Send keyboard and screen-reader focus to the new screen, quietly.
-    const t = s.el.querySelector('[data-focus]') || s.el; if (t === s.el) t.tabIndex = -1; t.focus({ preventScroll: true });
+    // Send keyboard and screen-reader focus to the new screen, quietly, unless it has put it on a button itself.
+    if (s.el.contains(document.activeElement)) return s; const t = s.el.querySelector('[data-focus]') || s.el; if (t === s.el) t.tabIndex = -1; t.focus({ preventScroll: true });
     return s;
   }
 

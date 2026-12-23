@@ -29,7 +29,7 @@ export function Onboard(app, { from = null, step = null } = {}) {
 
   const steps = {
     hello() {
-      put(dots('hello'), title('Your phone is the snowboard'), h('p', canThrow ? 'Throw it, spin it, catch it. The game reads the spin and tells you which trick you just landed.' : 'On a phone you throw the real thing. Here you flick the board with a mouse, a finger or the arrow keys, and tap to land it.'),
+      put(dots('hello'), title('Your phone is the snowboard'), h('p', canThrow ? 'Throw it, spin it, catch it. The game reads the spin and tells you which trick you just landed.' : app.touch ? 'You throw the real thing where there is a motion sensor. Here you flick the board on screen, and tap to land it.' : 'On a phone you throw the real thing. Here you flick the board with the mouse or the arrow keys, then land it with a click or the space bar.'),
         h('div.stack', canThrow ? [h('button.btn.red', { onclick: () => (app.motion.reachable ? steps.safety() : steps.nope('none')) }, 'Throw my phone'), h('button.btn.line', { onclick: () => { app.store.set({ control: 'flick' }); steps.stance(); } }, 'Flick it on screen instead')] : h('button.btn.red', { onclick: () => { app.store.set({ control: 'flick' }); steps.stance(); } }, 'Get on the lift')));
     },
 

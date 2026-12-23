@@ -11,7 +11,7 @@ import {
   BufferGeometry, CanvasTexture, DoubleSide, DynamicDrawUsage, Float32BufferAttribute, LinearFilter, Matrix4, Mesh, MeshBasicMaterial,
   NoToneMapping, PerspectiveCamera, PlaneGeometry, Quaternion, SRGBColorSpace, Vector3, WebGLRenderer,
 } from '../../vendor/three.js';
-import { World, loadInkMap, groundY, KICKER } from './world.js';
+import { World, loadInkMap, groundY, BOOTER, KICKER } from './world.js';
 import { Board, LEN } from './board.js';
 import { bake, designById, fitType } from './designs.js';
 
@@ -154,7 +154,7 @@ export class Stage {
   setFrame(f, glide = 0) {
     const to = f ? { ...f } : { x: 0, y: 0, w: this.w, h: this.h };
     if (glide) this.frameMove = { from: { ...this.frame }, to, k: 0, time: glide }; else { this.frame = to; this.frameMove = null; }
-    if (this.replay) this.#compose();
+    if (this.replay) this.#compose(); if (this.shot === 'deck') this.#setDeck(); else if (this.shot === 'air') this.#setAir();
   }
 
   // Put the optical centre on the frame's centre and let `fov` span its height.
@@ -194,16 +194,25 @@ export class Stage {
     if (shot !== 'poster') { this.#clearGhosts(); this.replay = null; }
     if (shot === 'rack') this.word.visible = false;
     this.world.fill.intensity = { rack: 1.5, table: 0.9, home: 0.45, deck: 0.25 }[shot] || 0;
-    const roll = { deck: DECK, air: AIR }[shot]; this.world.roll(roll?.bend, roll?.from, roll?.far);
-    const k = this.world.kicker; const s = shot === 'deck' ? DECK.jump.size : 1; const { marks } = k.userData;
-    k.visible = shot === 'deck' || shot === 'poster'; marks.position.y = 0;
-    k.position.set(0, 0, 0); k.rotation.y = 0; k.scale.setScalar(s);
-    if (shot === 'deck') { // a small jump close by reads as a big one far off
-      const lip = DECK.jump.z + KICKER.z1 * s; k.position.set(0, groundY(0, lip) - s * groundY(0, KICKER.z1) - 0.02, DECK.jump.z); marks.position.y = (this.world.land(0, lip) - groundY(0, lip)) / s;
-    }
-    // At home the summit stands under the M, clear of the board; before a jump it stands beside the kicker.
-    this.world.peak.rotation.y = this.world.wood.rotation.y = ({ home: 4.6, deck: DECK.summit, air: AIR.summit }[shot] || 0) * DEG;
+    const k = this.world.kicker; k.visible = shot === 'poster'; this.world.booter.visible = false; k.userData.marks.position.y = 0;
+    k.position.set(0, 0, 0); k.rotation.y = 0; k.scale.setScalar(1);
     this.world.snowMat.uniforms.groom.value = shot === 'poster' || shot === 'home' ? 0.55 : 0.8;
+    // At home the summit stands under the M, clear of the board.
+    this.deckIs = this.airIs = null; if (shot === 'deck') this.#setDeck(); else if (shot === 'air') this.#setAir(); else this.#land({ summit: shot === 'home' ? 4.6 : 0 });
+  }
+
+  #land({ bend, from, far, summit }) { this.world.roll(bend, from, far); this.world.peak.rotation.y = this.world.wood.rotation.y = summit * DEG; }
+
+  get #wide() { return this.frame.w / this.frame.h > 1.05; }
+  #setAir() { const A = this.#wide ? AIR.wide : AIR.tall; if (this.airIs !== A) { this.airIs = A; this.#land(A); } }
+
+  // The jump the board is looking at, for the shape of the screen: far off on a phone, right in front on a wide one.
+  #setDeck() {
+    const D = this.#wide ? DECK.wide : DECK.tall; if (this.deckIs === D) return; this.deckIs = D; this.#land(D); const { kicker, booter } = this.world; const { jump } = D;
+    kicker.visible = !D.booter; booter.visible = !!D.booter; const sink = (z) => this.world.land(0, z) - groundY(0, z); // the flags do not roll away with the land by themselves
+    if (D.booter) { booter.userData.marks.position.y = sink(BOOTER.z1); return; }
+    // A small jump close by reads as a big one far off.
+    const s = jump.size; const lip = jump.z + KICKER.z1 * s; kicker.scale.setScalar(s); kicker.position.set(0, groundY(0, lip) - s * groundY(0, KICKER.z1) - 0.02, jump.z); kicker.userData.marks.position.y = sink(lip) / s;
   }
 
   home(blend = 0) { this.#cut('home', blend); }
@@ -220,8 +229,8 @@ export class Stage {
     const s = this.show; const [g] = this.ghosts; if (!g) return; s.t += dt; if (s.t > s.loop + s.rest) s.t = 0;
     const k = s.t / s.loop; const lead = 0.16 / s.loop; g.visible = k > -lead && k < 1 + lead; if (!g.visible) return;
     const u = clamp01(k); const size = Math.min(1, (k + lead) / lead, (1 + lead - k) / lead);
-    g.scale.setScalar(Math.max(0.01, DECK.jump.show * size)); g.position.set(0, groundY(0, DECK.z) + DECK.jump.high + 1.6 * u * (1 - u), DECK.jump.at);
-    sampleQ(s.path, inOutSine(u), g.quaternion); if (this.switched) g.quaternion.premultiply(tQ.setFromAxisAngle(Y, Math.PI));
+    const { show, high, at, lean, rise = 1.6 } = this.deckIs.jump; g.scale.setScalar(Math.max(0.01, show * size)); g.position.set(0, groundY(0, DECK.z) + high + rise * u * (1 - u), at);
+    sampleQ(s.path, inOutSine(u), g.quaternion); if (this.switched) g.quaternion.premultiply(tQ.setFromAxisAngle(Y, Math.PI)); if (lean) g.quaternion.premultiply(tQ.setFromAxisAngle(X, lean * DEG));
   }
 
   /**
@@ -241,8 +250,8 @@ export class Stage {
 
   // Stood over the tail, looking past the nose at the jump.
   #deckView(c, tx, ty) {
-    this.#lens(c, DECK.fov); const y = groundY(0, DECK.z) + DECK.lift + DECK.up;
-    pos.set(tx * 0.10, y + ty * 0.03, DECK.z + DECK.back); look.set(tx * 0.03, y - Math.tan(DECK.pitch * DEG) * 2, pos.z - 2);
+    const { fov, up, back, pitch } = this.deckIs || DECK.tall; this.#lens(c, fov); const y = groundY(0, DECK.z) + DECK.lift + up;
+    pos.set(tx * 0.10, y + ty * 0.03, DECK.z + back); look.set(tx * 0.03, y - Math.tan(pitch * DEG) * 2, pos.z - 2);
   }
 
   /** A nudge to the board on the deck, e.g. when a finger lands on it. */
@@ -277,9 +286,9 @@ export class Stage {
    */
   poster(path, { bail = false, switched = false, duration = 1.05, instant = false } = {}) {
     this.#cut('poster', 0);
-    const slim = this.frame.w / this.frame.h < 0.95; const n = slim ? 5 : Math.round(Math.min(8, Math.max(5, 4.4 + turning(path) / 240)));
-    this.replay = { path, bail, switched, duration, n, landed: false };
-    this.#compose();
+    const slim = this.frame.w / this.frame.h < 0.95; const most = slim ? 5 : Math.round(Math.min(8, Math.max(5, 4.4 + turning(path) / 240)));
+    this.replay = { path, bail, switched, duration, n: most, landed: false };
+    this.#compose(); if (!slim) { this.replay.n = Math.max(5, Math.min(most, 1 + Math.floor(this.replay.room + 0.3))); this.#compose(); } const { n } = this.replay;
     this.#clearGhosts();
     for (let i = 0; i < n - 1; i++) { const g = this.board.ghost(); g.visible = false; this.scene.add(g); this.ghosts.push(g); }
     this.world.puff.visible = false;
@@ -322,9 +331,11 @@ export class Stage {
 
   // When along the flight each frozen board is caught: equal steps along the arc
   // as it looks on the screen, or the ones near the top would sit on each other.
+  // room: how many of them fit end to end.
   #space() {
     const N = 48; const at = [0]; const a = new Vector3(); let px = 0; let py = 0; const k = this.camera.aspect;
-    for (let i = 0; i <= N; i++) { this.#arcAt(i / N, a); a.project(this.camera); if (i) at.push(at[i - 1] + Math.hypot((a.x - px) * k, a.y - py)); px = a.x; py = a.y; }
+    for (let i = 0; i <= N; i++) { this.#arcAt(i / N, a); if (i === N / 2) this.replay.room = Math.tan((this.camera.fov / 2) * DEG) * a.distanceTo(this.camera.position) / LEN; a.project(this.camera); if (i) at.push(at[i - 1] + Math.hypot((a.x - px) * k, a.y - py)); px = a.x; py = a.y; }
+    this.replay.room *= at[N];
     this.replay.at = Array.from({ length: this.replay.n - 1 }, (_, g) => { const d = (at[N] * g) / (this.replay.n - 1); let i = 1; while (i < N && at[i] < d) i++; return (i - 1 + (d - at[i - 1]) / (at[i] - at[i - 1] || 1)) / N; });
   }
   #when(i) { return this.replay.at[i] ?? i / this.ghosts.length; }
@@ -377,7 +388,7 @@ export class Stage {
       if (this.down) this.#settle(dt);
       this.#lens(c, AIR.fov); const f = this.frame; const k = 1.62 * (f.h / 2 / Math.tan((AIR.fov / 2) * DEG)); const d = Math.max(k / (0.92 * f.w), k / (0.70 * f.h)); // as near as a board stood on end or turned across allows
       const y = groundY(0, AIR.z) + AIR.lift + this.airY; b.position.set(0, y, AIR.z); b.quaternion.copy(this.airQ);
-      const el = AIR.el * DEG; const az = AIR.az * DEG; const follow = groundY(0, AIR.z) + AIR.lift + Math.max(0, this.airY) * 0.86; // it lets a landing board drop out of the middle
+      const el = this.airIs.el * DEG; const az = this.airIs.az * DEG; const follow = groundY(0, AIR.z) + AIR.lift + Math.max(0, this.airY) * 0.86; // it lets a landing board drop out of the middle
       pos.set(Math.sin(az) * Math.cos(el) * d + tx * 0.1, follow + Math.sin(el) * d, AIR.z + Math.cos(az) * Math.cos(el) * d); look.set(0, follow, AIR.z);
       if (this.switched) b.quaternion.premultiply(tQ.setFromAxisAngle(Y, Math.PI));
     } else if (this.shot === 'table') {
@@ -453,7 +464,15 @@ export class Stage {
 
 const POSTER_FOV = 34;
 // The land rolls away in front of these two cameras, so that a view down at the board still has the mountains in it.
-export const DECK = { z: 4, lift: 0.045, fov: 72, up: 1.76, back: 1.34, pitch: 35, bend: 0.042, from: 3.1, far: 0.7, summit: 12, jump: { z: 0.7, size: 0.5, show: 1.05, high: 0.12, at: 0.4 } };
-export const AIR = { summit: 0, z: 0.6, lift: 0.75, fov: 40, el: 34, az: 32, bend: 0.012, from: 4, far: 0.5 };
+export const DECK = {
+  z: 4, lift: 0.045,
+  tall: { fov: 72, up: 1.76, back: 1.34, pitch: 35, bend: 0.042, from: 3.1, far: 0.7, summit: 12, jump: { z: 0.7, size: 0.5, show: 1.05, high: 0.12, at: 0.4 } }, // before a jump the summit stands beside the kicker
+  wide: { fov: 50, up: 1.8, back: 2.5, pitch: 22, bend: 0.03, from: 2.4, far: 0.9, summit: 12, booter: true, jump: { show: 2, high: 1.0, at: -0.4, lean: 26, rise: 1.2 } },
+};
+export const AIR = {
+  z: 0.6, lift: 0.75, fov: 40,
+  tall: { el: 34, az: 32, bend: 0.012, from: 4, far: 0.5, summit: 0 },
+  wide: { el: 25, az: 20, bend: 0.012, from: 4, far: 0.9, summit: 0 }, // lower down, so that the score stands on the sky and the lift out of its way
+};
 const HOME_FOV = 24.5;
 const HOME_Z = -1.2;

@@ -8,6 +8,7 @@ import { classify, grabSpots, parseId, turnWord } from '../core/tricks.js';
 
 const LAG = 0.03; // s between what is on the glass and what the finger does about it
 export const LATE = 0.12; // s after touchdown before it counts as a crash
+const SPARE = 0.03; // s of air a mark needs behind it to be worth going for
 
 /** Board attitude t seconds into a flight. */
 export function flightAt(f, t) {
@@ -63,7 +64,7 @@ export function judge(f, t, o) {
 
 /** How a tap was timed, in words. */
 export function timing({ miss = 0, dropped = false }) {
-  if (dropped) return 'No tap'; const s = Math.abs(miss);
+  if (dropped) return 'Never tapped'; const s = Math.abs(miss);
   return s < 0.0125 ? 'Dead on' : `${s.toFixed(2)} s ${miss > 0 ? 'late' : 'early'}`;
 }
 
@@ -165,19 +166,31 @@ export function pathOf(f, t) {
 /** The trick a flight is on its way to: its name at the first mark with all its flips in. */
 export function promise(f, opts) { const l = f.steps ? f.steps.find((s) => s.flips === f.flips) : levels(f, 9)[f.lean ? 1 : 0]; return classify(pathOf(f, l.t), opts).id; }
 
+/** The most a flight has room for: its name at the last mark with time to spare. */
+export function reachOf(f, opts) { const l = !f.steps && levels(f).filter((m) => m.t < f.T - SPARE).at(-1); return l ? classify(pathOf(f, l.t), opts).id : promise(f, opts); }
+
 // ---- grabs ---------------------------------------------------------------
 
 /** Where the grab names stand on a screen of w x h, in px: { nose: [x, y], ... }. A tap has to land on one. */
 export function grabPoints({ w, h }, opts) {
-  const reach = Math.min(w / 2 - 50, h * 0.40); const at = { 1: h * 0.150, 0.4: h * 0.345, '-0.4': h * 0.605, '-1': h - Math.max(h * 0.19, 138) };
+  const reach = Math.min(w / 2 - 50, h * 0.40); const at = { 1: h * 0.150, 0.4: h * 0.345, '-0.4': h * 0.605, '-1': h - Math.max(h * 0.2, 180) }; // the last one clear of the timing bar and its word
   return Object.fromEntries(Object.entries(grabSpots(opts)).map(([id, [x, y]]) => [id, [w / 2 + x * reach, at[y]]]));
 }
+
+// Power by how long a key is held: a short press is worth a little, and 0.8 s all there is.
+const pushOf = (held) => clamp(0.25 + (0.75 * held) / 0.8, 0.25, 1);
+const HOLDS = [[0.03, 0.2], [0.4, 0.65], [0.85]]; // what people make of a press, of half a second and of a full one, in s
+
+/** The key that lands with each grab: they lie round the board as the names do on the screen. */
+export const grabKeys = (opts) => Object.fromEntries(Object.entries(grabSpots(opts)).map(([id, [x, y]]) => [id, !x ? (y > 0 ? '↑' : '↓') : y > 0 ? (x < 0 ? '←' : '→') : x < 0 ? 'A' : 'D']));
+const CAPS = { ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', a: 'A', d: 'D' };
 
 export class FlickInput {
   /**
    * on: { touch(), drag(points), allow(flight), launch(flight), land(jump), skip(), hurry() },
-   * and for strokes that do not take off: weak(flight or null), and lost(): the
-   * system took the finger away.
+   * and for strokes that do not take off: weak(flight or null, whether it moved
+   * at all), sweep(): a mouse went over the board without its button down, and
+   * lost(): the system took the finger away.
    */
   constructor({ rig, surface, on, now = () => performance.now() / 1000 }) {
     this.kind = 'flick'; this.rig = rig; this.on = on; this.now = now; this.state = 'off'; this.storm = 1;
@@ -188,7 +201,7 @@ export class FlickInput {
     this.surface = surface;
     this.keys = (e) => this.#key(e);
     window.addEventListener('keydown', this.keys); window.addEventListener('keyup', this.keys);
-    this.fingers = new Map(); this.held = new Set();
+    this.fingers = new Map();
   }
 
   /** storm: 1 on a clear day; below that every landing has to be tidier. */
@@ -221,6 +234,7 @@ export class FlickInput {
   }
 
   #move(e) {
+    if (e.pointerType === 'mouse' && !e.buttons) { this.#sweep(e); return; }
     if (!this.points || e.pointerId !== this.id) return; const p = this.#at(e); this.points.push(p);
     if (this.state === 'shown' && Math.hypot(p.px - this.points[0].px, p.py - this.points[0].py) > 18) this.on.skip?.();
     if (this.state === 'ready') this.on.drag?.(this.points);
@@ -230,8 +244,15 @@ export class FlickInput {
     const f = this.fingers.get(e.pointerId); if (f) { f.t1 = this.now(); this.fingers.delete(e.pointerId); }
     if (!this.points || e.pointerId !== this.id) return;
     if (this.state !== 'ready') { this.points = null; return; }
-    this.points.push(this.#at(e));
-    const flight = this.read(this.points); this.points = null; this.#send(flight);
+    this.points.push(this.#at(e)); const [a] = this.points; const moved = this.points.some((p) => Math.hypot(p.px - a.px, p.py - a.py) > 12);
+    const flight = this.read(this.points); this.points = null; this.#send(flight, moved);
+  }
+
+  // Quickly from one side of the board to the other.
+  #sweep(e) {
+    if (this.state !== 'ready') { this.trail = null; return; } const p = this.#at(e); this.trail = [...(this.trail || []).filter((q) => p.t - q.t < 0.3), p];
+    const { under } = this.board; if (!under) return; const [a, b] = [this.trail[0], p].map((q) => under(q.px, q.py));
+    if ((a.x * b.x < 0 && Math.abs(a.x - b.x) > 0.7 && Math.abs(a.y + b.y) < 2.6) || (a.y * b.y < 0 && Math.abs(a.y - b.y) > 1.1 && Math.abs(a.x + b.x) < 1)) { this.trail = null; this.on.sweep?.(); }
   }
 
   // An edge swipe of the system, or a call coming in. Nobody meant that as a jump.
@@ -240,29 +261,36 @@ export class FlickInput {
     this.points = null; if (this.state === 'ready') this.on.lost?.();
   }
 
-  #send(flight) { if (!flight || this.on.allow?.(flight) === false) this.on.weak?.(flight); else this.launch(flight); }
+  #send(flight, moved = true) { if (!flight || this.on.allow?.(flight) === false) this.on.weak?.(flight, moved); else this.launch(flight); }
 
   get #rider() { return { stance: this.stance, switched: this.switched, aim: this.aim }; }
   /** What a stroke would do. */
   read(points) { return readSwipe(points, this.board, this.#rider); }
 
   // Arrows flip, A and D spin, an arrow with A or D does both, Shift tips a
-  // spin into a cork: hold for power, let go to send it. In the air an arrow
-  // lands with that grab and space lands without one. When the trick asked for
-  // is a Straight Air, any of them just pops.
+  // spin into a cork: hold for power, let go to send it. In the air the same
+  // keys land it with a grab, see grabKeys, and space lands it without one.
+  // When the trick asked for is a Straight Air, any of them just pops.
   #key(e) {
-    const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]; const turn = { a: 1, d: -1 }[e.key.toLowerCase?.()]; const down = e.type === 'keydown'; const k = dir || turn;
-    if (k) { if (down) this.held.add(e.key.toLowerCase()); else this.held.delete(e.key.toLowerCase()); }
+    const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]; const turn = { a: 1, d: -1 }[e.key.toLowerCase?.()]; const down = e.type === 'keydown'; const k = dir || turn; const cap = CAPS[dir ? e.key : e.key.toLowerCase?.()];
+    if (!down && this.fingers.has(cap)) { this.fingers.get(cap).t1 = this.now(); this.fingers.delete(cap); }
     if (e.metaKey || e.ctrlKey || e.altKey || this.state === 'off') return;
-    if (this.state === 'air' && down && !e.repeat && (k || e.key === ' ')) { e.preventDefault(); const at = dir && Object.entries(grabSpots(this)).find(([, [x, y]]) => (dir[0] ? x === dir[0] && y > 0 : y === dir[1]))?.[0]; this.#tap(at ? [{ spot: at, t0: this.now(), t1: Infinity }] : []); return; }
+    const late = this.state === 'landed' && this.now() - this.cur.at < 0.25; // a second key, for the grab with both hands
+    if ((this.state === 'air' || late) && down && !e.repeat && (k || e.key === ' ')) {
+      e.preventDefault(); const hit = k && { spot: Object.entries(grabKeys(this)).find(([, key]) => key === cap)[0], t0: this.now(), t1: Infinity }; if (hit) this.fingers.set(cap, hit);
+      if (!late) this.#tap(hit ? [hit] : []); else if (hit) this.cur.hits.push(hit); return;
+    }
     if (this.state !== 'ready') return;
     if (this.aim && !this.aim.flips && !this.aim.spin && (k || e.key === ' ')) { if (down && !e.repeat) { e.preventDefault(); this.launch(straightAir()); } return; }
     if (!k) return;
     e.preventDefault();
-    if (down && !e.repeat) { if (!this.hold) { this.hold = { at: this.now() }; this.on.touch?.(); } if (dir) this.hold.dir = dir; else this.hold.turn = turn; this.hold.cork = e.shiftKey; } else if (!down && this.hold) {
-      const { dir: d, turn: r, cork, at } = this.hold; this.hold = null; const power = clamp((this.now() - at) / 0.8, 0.08, 1);
-      this.#send(makeFlight({ ...this.#rider, zone: d ? (r ? 'both' : 'flip') : cork ? 'cork' : 'spin', dir: d, turn: r, power }));
-    }
+    if (down && !e.repeat) { if (!this.hold) { this.hold = { at: this.now() }; this.on.touch?.(); } if (dir) this.hold.dir = dir; else this.hold.turn = turn; this.hold.cork = e.shiftKey; } else if (!down && this.hold) { const flight = this.charge; this.hold = null; this.#send(flight); }
+  }
+
+  /** What letting go of the keys right now would do, or null while none is held. */
+  get charge() {
+    if (this.state !== 'ready' || !this.hold) return null; const { dir, turn, cork, at } = this.hold;
+    return makeFlight({ ...this.#rider, zone: dir ? (turn ? 'both' : 'flip') : cork ? 'cork' : 'spin', dir, turn, power: pushOf(this.now() - at) });
   }
 
   launch(flight) {
@@ -356,8 +384,24 @@ export function howToFlick(id, opts = {}) {
   return `Swipe ${s.way} between the feet${force}. Tap after ${FLIPS[t.flips] || `${t.flips} flips`}.`;
 }
 
-/** What was wrong with a swipe for this trick, or '' when nothing was. */
-export function swipeFault(f, id, opts = {}) {
+/** The keys for a trick, and how long to hold them: { keys, hold } with hold 0 for a press, 1 for half a second, 2 for a full one. */
+export function keysFor(id, opts = {}) {
+  const t = parseId(id); const s = strokeFor(id, opts); if (!s) return { keys: ['Space'], hold: 0 };
+  const dir = t.flips ? { left: [-1, 0], right: [1, 0], up: [0, 1], down: [0, -1] }[s.way] : null; const left = !!t.dir && turnWord(t.dir, opts) === 'left';
+  const gets = (held) => { const f = makeFlight({ ...opts, aim: t, zone: zoneFor(t), dir, turn: left ? 1 : -1, power: pushOf(held) }); return levels(f).some((l) => isMark(l, t) && l.t < f.T); };
+  return { keys: [dir && { left: '←', right: '→', up: '↑', down: '↓' }[s.way], t.cork && !t.flips && 'Shift', t.spin && (left ? 'A' : 'D')].filter(Boolean), hold: HOLDS.findIndex((times) => times.every(gets)) };
+}
+
+/** The same trick on a keyboard, in plain words. */
+export function howToKey(id, opts = {}) {
+  const t = parseId(id); if (!t) return ''; if (id === 'air') return 'Press space to pop it, and again to land. No spin.';
+  const { keys, hold } = keysFor(id, opts); const them = keys.join(' and ');
+  return `${hold ? `Hold ${them} for ${hold > 1 ? 'a full second' : 'half a second'}, then let go.` : `Press ${them}${keys.length > 1 ? ' together' : ''}.`} Press space ${t.flips && !t.spin ? `after ${FLIPS[t.flips]}` : `to land on ${degreesOf(t)}`}.`;
+}
+
+/** What was wrong with a swipe for this trick, or '' when nothing was. keys: it was done on a keyboard. */
+export function swipeFault(f, id, { keys, ...opts } = {}) {
+  if (keys) return swipeFault(f, id, opts) && `Not that one. ${howToKey(id, opts)}`;
   const want = parseId(id); if (!want || id === 'air') return ''; const s = strokeFor(id, opts); const got = parseId(promise(f, opts));
   if (want.flips && !f.flip) return `That was a spin. Swipe ${want.spin ? 'over a foot' : 'between the feet'} to flip it.`;
   if (!want.flips && f.flip) return 'That flipped. Swipe across the top end to spin it.';
@@ -382,5 +426,5 @@ export function coachFlick(jump, id, opts = {}) {
   const deg = degreesOf(want); const mark = markName({ deg, flips: want.spin ? 0 : want.flips });
   if (jump.dropped) return `Tap when the needle is on ${mark}.`;
   const gap = jump.level.deg - deg; if (gap) return gap > 0 ? `You let it go round too far. Tap on ${mark}.` : `You tapped too soon. Wait for ${mark}.`;
-  return { stomped: 'That is the one.', clean: 'That is the one. Closer to the middle of the mark is a stomp.', sketchy: 'That is the one, only just.' }[jump.landing] || `The swipe was right. Tap closer to ${mark}.`;
+  return { stomped: 'That is the one.', clean: 'That is the one. Closer to the middle of the mark is a stomp.', sketchy: 'That is the one, only just.' }[jump.landing] || `Right trick. Tap closer to ${mark}.`;
 }
