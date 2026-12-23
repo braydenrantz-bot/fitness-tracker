@@ -1,0 +1,64 @@
+// Small helpers for building the interface.
+
+const SVG = /^\s*<svg/;
+
+/** h('button.sign', { onclick, 'aria-label': 'x' }, 'text', child, [more]) */
+export function h(spec, props, ...kids) {
+  const [tag, ...cls] = spec.split('.');
+  const el = document.createElement(tag || 'div');
+  if (cls.length) el.className = cls.join(' ');
+  if (props && (props.nodeType || props instanceof Raw || typeof props !== 'object' || Array.isArray(props))) { kids.unshift(props); props = null; }
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'style') Object.entries(v).forEach(([a, b]) => (a.startsWith('--') ? el.style.setProperty(a, b) : (el.style[a] = b)));
+    else if (k === 'class') el.className += ` ${v}`;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  add(el, kids);
+  return el;
+}
+
+function add(el, kids) {
+  for (const k of kids.flat(3)) {
+    if (k == null || k === false) continue;
+    // Only our own drawings are ever inserted as markup; everything else is text.
+    if (k instanceof Raw) el.insertAdjacentHTML('beforeend', k.s); else el.append(k.nodeType ? k : String(k));
+  }
+}
+
+/** Replace everything inside an element. */
+export function fill(el, ...kids) { el.replaceChildren(); add(el, kids); return el; }
+
+class Raw { constructor(s) { if (!SVG.test(s)) throw new Error('raw() takes drawings only'); this.s = s; } }
+/** Wrap one of our own SVG strings for h(). */
+export const raw = (s) => new Raw(s);
+
+export const num = (n) => Math.round(n).toLocaleString('en-US');
+export const plural = (n, one, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
+export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+export const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** Roll a number up to its value. */
+export function countUp(el, from, to, ms = 600, onStep) {
+  if (calm() || from === to) { el.textContent = num(to); return; }
+  const t0 = performance.now(); let last = -1;
+  const step = (t) => {
+    const k = Math.min(1, Math.max(0, (t - t0) / ms)); const v = Math.round((from + (to - from) * (1 - (1 - k) ** 3)) / 10) * 10;
+    el.textContent = num(k < 1 ? v : to); const s = Math.floor(k * 9); if (s !== last) { last = s; onStep?.(k); }
+    if (k < 1 && el.isConnected) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+/** A button that only fires when held, so catching the phone cannot press it. */
+export function holdable(el, ms, fire) {
+  let raf = 0; let t0 = 0;
+  const stop = () => { cancelAnimationFrame(raf); el.style.setProperty('--hold', 0); el.classList.remove('holding'); };
+  const tick = () => { const k = Math.min(1, (performance.now() - t0) / ms); el.style.setProperty('--hold', k); if (k >= 1) { stop(); fire(); } else raf = requestAnimationFrame(tick); };
+  el.addEventListener('pointerdown', (e) => { e.stopPropagation(); t0 = performance.now(); el.classList.add('holding'); tick(); });
+  for (const n of ['pointerup', 'pointerleave', 'pointercancel']) el.addEventListener(n, stop);
+  el.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) { e.preventDefault(); e.stopPropagation(); t0 = performance.now(); el.classList.add('holding'); tick(); } });
+  el.addEventListener('keyup', stop);
+  el.addEventListener('blur', stop);
+}

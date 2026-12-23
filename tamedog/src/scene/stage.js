@@ -12,18 +12,19 @@ import {
   NoToneMapping, PerspectiveCamera, PlaneGeometry, Quaternion, SRGBColorSpace, Vector3, WebGLRenderer,
 } from '../../vendor/three.js';
 import { World, loadInkMap, groundY, KICKER } from './world.js';
-import { Board } from './board.js';
+import { Board, LEN } from './board.js';
 import { bake, designById, fitType } from './designs.js';
 
 const X = new Vector3(1, 0, 0); const Y = new Vector3(0, 1, 0); const Z = new Vector3(0, 0, 1);
 const DEG = Math.PI / 180;
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
 const mix = (a, b, t) => a + (b - a) * t;
+const inOutSine = (t) => t + (0.5 - Math.cos(Math.PI * t) / 2 - t) * 0.35;
 const inOut = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
 
 // Phone frame (x right, y away, z up) to three.js (x right, y up, -z away).
 const toThree = (q, out = new Quaternion()) => out.set(q[1], q[3], -q[2], q[0]);
-const tQ = new Quaternion(); const tQ2 = new Quaternion(); const tV = new Vector3(); const tV2 = new Vector3();
+const tQ = new Quaternion(); const tQ2 = new Quaternion(); const tQ3 = new Quaternion(); const tV = new Vector3(); const tV2 = new Vector3();
 const pos = new Vector3(); const look = new Vector3();
 
 /** Attitude along a recorded path at fraction u. */
@@ -62,6 +63,7 @@ export class Stage {
     this.scene.add(this.board);
     this.shadow = this.world.addShadow(this.board, this.board.silhouette);
     this.ghosts = [];
+    this.baked = new Map();
     this.mound = this.world.mound();
     this.trail = this.#trailMesh();
     this.scene.add(this.trail);
@@ -84,7 +86,10 @@ export class Stage {
     const key = id + (opts.wear || '');
     if (this.designKey === key) return;
     this.designKey = key;
-    this.board.setDesign(bake(designById(id), this.low ? 256 : 512, opts));
+    // Two boards take turns in a game against the dog; do not repaint each time.
+    let b = this.baked.get(key);
+    if (!b) { b = bake(designById(id), this.low ? 256 : 512, opts); this.baked.set(key, b); if (this.baked.size > 3) this.baked.delete(this.baked.keys().next().value); }
+    this.board.setDesign(b);
     this.#clearGhosts();
   }
 
@@ -164,8 +169,12 @@ export class Stage {
     return c.position.clone().addScaledVector(v, depth / v.dot(tV.set(0, 0, -1).applyQuaternion(c.quaternion)));
   }
 
-  /** Where a world point lands on screen, in CSS pixels. */
-  toScreen(p) { const v = tV.copy(p).project(this.camera); return { x: ((v.x + 1) / 2) * this.w, y: ((1 - v.y) / 2) * this.h }; }
+  /** Where a spot on the snow beside the home board lands on screen, in CSS pixels. */
+  homeSpot(x, z = HOME_Z) {
+    const at = (y) => { tV.set(x, groundY(x, z) + y, z).project(this.camera); return [((tV.x + 1) / 2) * this.w, ((1 - tV.y) / 2) * this.h]; };
+    const [px, y0] = at(0); const [, y1] = at(1);
+    return { x: px, y: y0, metre: y0 - y1 };
+  }
 
   // ---- shots -------------------------------------------------------------
 
@@ -177,6 +186,8 @@ export class Stage {
     this.shadow.visible = shot !== 'poster';
     this.board.visible = true;
     if (shot !== 'poster') { this.#clearGhosts(); this.replay = null; }
+    if (shot === 'rack') this.word.visible = false;
+    this.world.fill.intensity = { rack: 1.5, table: 0.9, home: 0.45, deck: 0.25 }[shot] || 0;
     const k = this.world.kicker;
     k.visible = shot === 'air' || shot === 'poster';
     k.position.set(0, 0, 0); k.rotation.y = 0;
@@ -187,7 +198,16 @@ export class Stage {
 
   home(blend = 0) { this.#cut('home', blend); }
 
-  deck(blend = 0) { this.#cut('deck', blend); this.pop = 0; }
+  deck(blend = 0) { this.#cut('deck', blend); this.pop = 0; this.show = null; }
+
+  /** Act out a trick on the deck, over and over, as your phone should do it. */
+  demo(path, { loop = 1.2, rest = 2.6 } = {}) { this.show = path && { path, loop, rest, t: -0.7 }; }
+
+  /** The middle of the deck board and half its length, in CSS pixels. */
+  deckSpot() {
+    const f = this.frame; const slim = f.w / f.h; const d = Math.max(3.55, 1.05 / Math.max(0.2, slim));
+    return { x: f.x + f.w / 2, y: f.y + f.h / 2, half: ((LEN / 2) * (f.h / 2)) / (Math.tan(15 * DEG) * (d + 0.04)) };
+  }
 
   /** A nudge to the board on the deck, e.g. when a finger lands on it. */
   nudge(v) { this.pop = v; }
@@ -196,7 +216,10 @@ export class Stage {
 
   setAir(q, height) { toThree(q, this.airQ); this.airY = height; }
 
-  table(path, { loop = 2.1, rest = 0.5 } = {}) { if (this.shot !== 'table') this.#cut('table', 0); this.t = 0; this.loop = { path, loop, rest }; }
+  /** One board turning slowly, for the shop. */
+  rack() { this.#cut('rack', 0); this.shadow.visible = false; }
+
+  table(path, { loop = 2.1, rest = 0.5 } = {}) { if (this.shot !== 'table') this.#cut('table', 0); this.shadow.visible = false; this.t = 0; this.loop = { path, loop, rest }; }
 
   /**
    * Play a throw back as a sequence shot.
@@ -293,6 +316,11 @@ export class Stage {
       b.position.set(0, g + 0.26 + Math.sin(t * 1.7) * 0.012 + this.pop * 0.12, z0);
       b.quaternion.setFromAxisAngle(Z, -tx * 0.10).multiply(tQ.setFromAxisAngle(X, ty * 0.07));
       if (this.switched) b.quaternion.multiply(tQ.setFromAxisAngle(Y, Math.PI));
+      if (this.show) {
+        const s = this.show; s.t += dt; if (s.t > s.loop + s.rest) s.t = 0;
+        const k = s.t / s.loop;
+        if (k > 0 && k < 1) { b.quaternion.premultiply(sampleQ(s.path, inOutSine(k), tQ3)); b.position.y += 1.5 * k * (1 - k); }
+      }
     } else if (this.shot === 'air') {
       this.#lens(c, 42);
       pos.set(0.1 + tx * 0.1, 2.7, 4.7); look.set(0, 2.62 + this.airY * 0.18, -4);
@@ -307,6 +335,11 @@ export class Stage {
       sampleQ(path, k, b.quaternion);
       if (this.switched) b.quaternion.premultiply(tQ.setFromAxisAngle(Y, Math.PI));
       b.quaternion.premultiply(tQ.setFromAxisAngle(X, 34 * DEG));
+    } else if (this.shot === 'rack') {
+      this.#lens(c, 30);
+      pos.set(tx * 0.12, 3.1, 3.5); look.set(0, 3.42, -6);
+      b.position.set(0, 3.16, -1.0);
+      b.quaternion.setFromAxisAngle(X, Math.PI / 2 - 0.06).premultiply(tQ.setFromAxisAngle(Y, -0.5 + t * 0.8)).premultiply(tQ.setFromAxisAngle(Z, -0.16));
     } else if (this.shot === 'poster') {
       this.#posterView();
       this.#play(t);
@@ -327,7 +360,7 @@ export class Stage {
   #homeView(t, tx, ty) {
     const c = this.camera; const b = this.board;
     this.#lens(c, HOME_FOV);
-    const z = -1.2; const x = 0.40; const g = groundY(x, z);
+    const z = HOME_Z; const x = 0.42; const g = groundY(x, z);
     pos.set(tx * 0.16, 0.62 + ty * 0.06, 5.4);
     const pitch = 5.7 * DEG;
     look.set(tx * 0.04, pos.y + Math.tan(pitch) * 10, pos.z - 10);
@@ -367,3 +400,4 @@ export class Stage {
 
 const POSTER_FOV = 34;
 const HOME_FOV = 24.5;
+const HOME_Z = -1.2;

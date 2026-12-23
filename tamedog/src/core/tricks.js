@@ -262,6 +262,7 @@ export function grabFrom(points, { stance = 'regular', switched = false } = {}) 
     if (lo < -0.25 && hi > 0.25) return 'truck';
   }
   const { toe, front } = pts[0];
+  if (Math.abs(toe) < 0.3 && Math.abs(front) < 0.36) return null; // flat on the deck: no grab
   if (front > 0.62) return 'nose';
   if (front < -0.62) return 'tail';
   if (toe >= 0) return front >= 0 ? 'mute' : 'indy';
@@ -278,6 +279,7 @@ export const BAILS = {
   edge: { name: 'Caught an edge', tip: 'You landed sideways.' },
   scorpion: { name: 'Scorpion', tip: 'You landed face down.' },
   yardsale: { name: 'Yard sale', tip: 'The board got away from you.' },
+  late: { name: 'Cased it', tip: 'You waited too long. Tap before it hits the snow.' },
 };
 
 /** Grade the catch: how crooked, and how far from flat. */

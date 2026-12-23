@@ -1,0 +1,54 @@
+// Real throws: motion sensors in, finished jumps out.
+
+import { FlightDetector } from '../core/flight.js';
+import { classify, gradeLanding, grabFrom } from '../core/tricks.js';
+
+export class ThrowInput {
+  /** on: { launch(), land(jump), regrip(), hand() } */
+  constructor({ motion, rig, on }) {
+    this.kind = 'throw'; this.motion = motion; this.rig = rig; this.on = on;
+    this.armed = false; this.touches = new Map(); this.cur = null;
+    this.detector = new FlightDetector({
+      launch: () => { if (!this.armed) return; this.launchedAt = performance.now(); this.touches.clear(); this.cur = null; this.on.launch?.(); },
+      catch: (r) => this.#caught(r),
+      drop: () => { if (this.cur) this.cur.dropped = true; },
+      noair: (i) => { if (this.armed && i.state === 'caught') this.on.hand?.(i); },
+      regrip: () => { if (this.armed) this.on.regrip?.(); },
+    });
+    const track = (e) => {
+      const g = rig.glass(e); const now = performance.now();
+      if (e.type === 'pointerdown') this.touches.set(e.pointerId, { ...g, t0: now, t1: Infinity });
+      else { const t = this.touches.get(e.pointerId); if (t) { if (e.type !== 'pointermove') t.t1 = now; else Object.assign(t, g); } }
+    };
+    for (const n of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) rig.el.addEventListener(n, track, { passive: true });
+  }
+
+  feed(s) { this.detector.push(s); }
+
+  arm({ stance, switched, grabs = true }) { this.stance = stance; this.switched = switched; this.grabs = grabs; this.armed = true; this.detector.enabled = true; }
+  disarm() { this.armed = false; this.detector.enabled = false; }
+
+  #caught(r) {
+    if (!this.armed) return;
+    const opts = { stance: this.stance, switched: this.switched };
+    const res = classify(r.path, opts);
+    this.cur = { path: r.path, res, opts, at: performance.now(), dropped: false, ...gradeLanding(res) };
+    this.on.land?.(this.cur);
+  }
+
+  /** The last word on a jump, asked for once its replay has played. */
+  settle(jump) {
+    if (jump.dropped) return { ...jump, bail: 'yardsale', landing: null, grab: null };
+    return { ...jump, grab: jump.bail || !this.grabs ? null : this.#grab(jump) };
+  }
+
+  // Fingers that arrived in the air or with the catch.
+  #grab(jump) {
+    const now = performance.now(); const from = (this.launchedAt || 0) + 60; const to = jump.at + 180;
+    const hits = [...this.touches.values()].filter((t) => t.t0 >= from && t.t0 <= to);
+    if (!hits.length) return null;
+    const g = grabFrom(hits.sort((a, b) => a.t0 - b.t0), jump.opts);
+    if (g === 'melon' && hits.some((t) => t.t1 - t.t0 > 800 || (t.t1 === Infinity && now - t.t0 > 800))) return 'method';
+    return g;
+  }
+}

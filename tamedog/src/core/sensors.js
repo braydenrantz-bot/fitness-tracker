@@ -89,6 +89,7 @@ export class MotionSource {
     this.frame = new SensorFrame({ ios: isIOS(win.navigator) });
     this.lastRaw = null;
     this.count = 0;
+    this.host = null; // optional async step before the browser's own question
     this.handler = (e) => this.#event(e);
   }
 
@@ -101,6 +102,8 @@ export class MotionSource {
     if (this.status === 'live') return true;
     if (!this.mayExist) return this.#set('none');
     this.#set('asking');
+    // Some hosts keep sensors behind a permission of their own; this may reload the page.
+    if (this.host) { try { await this.host(); } catch { /* fall through and try anyway */ } }
     const D = this.win.DeviceMotionEvent;
     if (typeof D.requestPermission === 'function') {
       let answer = 'denied';

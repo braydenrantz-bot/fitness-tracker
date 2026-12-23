@@ -1,0 +1,53 @@
+// Boot: fonts, art, sensors, then the first screen.
+
+import { App } from './app.js';
+import { Rig, isPhone } from './platform/rig.js';
+import { Store, safeStorage } from './platform/store.js';
+import { Sound } from './platform/audio.js';
+import { Haptics } from './platform/haptics.js';
+import { codeFrom } from './platform/share.js';
+import { claudeHost } from './platform/host.js';
+import { MotionSource, isIOS } from './core/sensors.js';
+import { Stage } from './scene/stage.js';
+import { decodeLine } from './game/line.js';
+import { dogHeadSVG } from './ui/dog.js';
+import { opening } from './ui/home.js';
+import { Onboard } from './ui/onboard.js';
+import { Play } from './modes/play.js';
+
+const $ = (id) => document.getElementById(id);
+const FONTS = ['900 40px Anybody', '900 40px "TD wide"', '900 40px "TD mid"', '900 40px "TD snug"', '900 40px "TD tight"', '500 16px Barlow', '600 16px Barlow', '700 16px Barlow'];
+
+function sorry(title, text) { const b = $('boot'); b.replaceChildren(); const t = document.createElement('strong'); t.textContent = title; const p = document.createElement('span'); p.textContent = text; p.style.cssText = 'max-width:300px;text-align:center'; b.append(t, p); }
+
+async function boot() {
+  $('boot-dog').innerHTML = dogHeadSVG({ mood: 'still', goggles: 'down' });
+  const rig = new Rig($('rig'));
+  const store = new Store(safeStorage());
+  const host = await claudeHost();
+  // A font that will not load must not hold the lift.
+  const fonts = Promise.race([Promise.all(FONTS.map((f) => document.fonts.load(f, 'TAMEDOG 0123456789'))), new Promise((r) => setTimeout(r, 6000))]);
+  let stage;
+  try { [stage] = await Promise.all([Stage.create($('world'), { low: isPhone() && (navigator.deviceMemory || 8) <= 3 }), fonts]); } catch (e) {
+    console.error(e); sorry('The lift is not running', 'This browser could not start 3D graphics. Try a current version of Safari or Chrome.'); return;
+  }
+  $('world').addEventListener('webglcontextlost', (e) => { e.preventDefault(); sorry('Lost the light', 'The graphics chip dropped out.'); $('boot').classList.remove('out'); });
+  $('world').addEventListener('webglcontextrestored', () => location.reload());
+
+  const motion = new MotionSource(); motion.host = host.motion || null;
+  const app = new App({ rig, stage, store, sound: new Sound(), haptics: new Haptics(), motion, ui: $('ui'), host });
+  app.Play = Play; window.tamedog = app;
+
+  const code = codeFrom(location.hash); const rival = code && decodeLine(code); if (rival) app.rival = rival;
+  window.addEventListener('hashchange', () => { const c = codeFrom(location.hash); const r = c && decodeLine(c); if (r && store.data.ready) { app.rival = r; opening(app); } });
+
+  // Android hands over the sensors without asking; iPhones want a tap first.
+  if (store.data.control === 'throw' && store.data.ready && !isIOS() && !host.motion) motion.start();
+  if (store.data.ready) opening(app); else app.show(Onboard, store.data.seen.step ? { step: store.data.seen.step } : {});
+  app.start();
+  requestAnimationFrame(() => requestAnimationFrame(() => { $('boot').classList.add('out'); setTimeout(() => $('boot').hidden = true, 420); }));
+
+  if ('serviceWorker' in navigator && location.protocol === 'https:' && !host.embedded) navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+boot();

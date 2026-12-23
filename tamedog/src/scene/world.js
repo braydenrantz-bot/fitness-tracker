@@ -427,7 +427,8 @@ export class World {
 
     this.key = new DirectionalLight(0xffffff, 3);
     this.hemi = new HemisphereLight(0xffffff, 0xffffff, 1);
-    s.add(this.key, this.key.target, this.hemi);
+    this.fill = new DirectionalLight(0xffffff, 0); // from the camera, for looking at boards up close
+    s.add(this.key, this.key.target, this.fill, this.fill.target, this.hemi);
     this.focus = new Vector3();
     this.shade = new MeshBasicMaterial({ polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, side: DoubleSide });
     this.shadows = [];
@@ -557,6 +558,7 @@ export class World {
     if (this.puffT > 1.1) this.puff.visible = false;
     this.key.target.position.copy(this.focus);
     this.key.position.copy(this.focus).addScaledVector(this.sunVec, 12);
+    this.fill.target.position.copy(this.focus); this.fill.position.copy(camera.position);
     this.#cast();
   }
 }

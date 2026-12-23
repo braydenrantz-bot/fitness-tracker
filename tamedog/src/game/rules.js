@@ -7,7 +7,7 @@ export const MODES = {
   free: { id: 'free', name: 'Free Ride', sign: 'green', line: 'Practice anything. No score.' },
   lap: { id: 'lap', name: 'Park Lap', sign: 'blue', line: 'Eight jumps. Best total wins.', jumps: 8 },
   chair: { id: 'chair', name: 'Last Chair', sign: 'black', line: 'Three bails and the lift closes.', bails: 3 },
-  snow: { id: 'snow', name: 'Game of S.N.O.W.', sign: 'double', line: 'Match the trick or take a letter.' },
+  snow: { id: 'snow', name: 'Game of S.N.O.W.', short: 'S.N.O.W.', sign: 'double', line: 'Match the trick or take a letter.' },
 };
 
 export const FLOW_MAX = 5;

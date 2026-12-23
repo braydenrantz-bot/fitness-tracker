@@ -1,0 +1,85 @@
+// First run: what this is, how not to break a phone, which foot goes first,
+// and then straight into a first jump.
+
+import { h, raw } from './dom.js';
+import { ICONS } from './icons.js';
+import { Home } from './home.js';
+import { Settings } from './settings.js';
+
+const FEET = (goofy) => {
+  const shoe = (x, y, r) => `<g transform="translate(${x} ${y}) rotate(${r})"><path d="M-21-8C-21-15-13-16-4-14 6-12 13-15 20-11 26-7 26 7 20 11 13 15 6 12-4 14-13 16-21 15-21 8Z" fill="currentColor"/><path d="M-9-14V14M4-13V13" stroke="var(--paper)" stroke-width="3.500"/></g>`;
+  return `<svg class="feet" viewBox="0 0 142 150" aria-hidden="true"><rect x="49" y="6" width="44" height="138" rx="22" fill="var(--red)"/><path d="M71 15 61 27h20Z" fill="var(--paper)"/>${shoe(71, 50, goofy ? 190 : -10)}${shoe(71, 104, goofy ? 172 : 8)}</svg>`;
+};
+
+const RULES = [
+  ['bed', 'Soft landing', 'Throw over a bed, a sofa or deep grass. Never over a hard floor.'],
+  ['low', 'Keep it low', 'A foot of air is plenty. Height scores nothing here.'],
+  ['clear', 'Clear the area', 'Nobody in range: not people, pets, or the TV. A case helps.'],
+];
+
+export function Onboard(app, { from = null, step = null } = {}) {
+  const card = h('div.card'); const el = h('div.screen', card);
+  const canThrow = app.touch && app.motion.mayExist; let ball = null; let still = 0; let gone = false;
+  const again = from === 'settings';
+  const order = canThrow ? ['hello', 'safety', 'stance'] : ['hello', 'stance'];
+  const dots = (name) => h('div.steps', { 'aria-hidden': 'true' }, order.map((s) => h(order.indexOf(s) <= order.indexOf(name) ? 'i.on' : 'i')));
+
+  const put = (...kids) => { card.replaceChildren(...kids.filter(Boolean)); card.scrollTop = 0; layout(); card.querySelector('[data-focus]')?.focus({ preventScroll: true }); };
+  const title = (t) => h('h2', { 'data-focus': true, tabindex: '-1' }, t);
+
+  const steps = {
+    hello() {
+      put(dots('hello'), title('Your phone is the snowboard'), h('p', canThrow ? 'Throw it, spin it, catch it. The game reads the spin and tells you which trick you just landed.' : 'On a phone you throw the real thing. Here you flick the board with a mouse, a finger or the arrow keys, and tap to land it.'),
+        h('div.stack', canThrow ? [h('button.btn.red', { onclick: steps.safety }, 'Throw my phone'), h('button.btn.line', { onclick: () => { app.store.set({ control: 'flick' }); steps.stance(); } }, 'Flick it on screen instead')] : h('button.btn.red', { onclick: () => { app.store.set({ control: 'flick' }); steps.stance(); } }, 'Get on the lift')));
+    },
+
+    safety() {
+      const go = h('button.btn.red', { onclick: () => ask(go) }, 'I am over something soft');
+      put(again ? null : dots('safety'), title('Before you throw it'), h('ul.rules', RULES.map(([i, a, b]) => h('li', raw(ICONS[i]), h('span', h('b', `${a}. `), b)))),
+        h('p', { style: { fontSize: '15px', marginTop: '14px', opacity: '.85' } }, 'If it lands badly, that is on you, not the dog. Next, your phone will ask to share its motion sensors.'),
+        h('div.stack', go, h('button.btn.quiet', { onclick: () => { app.store.set({ control: 'flick' }); if (again) app.show(Settings); else steps.stance(); } }, 'Flick on screen instead')));
+    },
+
+    nope(status) {
+      put(title(status === 'denied' ? 'Motion is switched off' : 'No motion sensor here'),
+        h('p', status === 'denied' ? 'The game cannot feel a throw without it. Close this tab, open the page again and choose Allow. On iPhone it has to be Safari or Chrome, not a page inside another app.' : 'This browser is not passing on any movement. If you opened the game inside another app, open it in Safari or Chrome instead.'),
+        h('p', 'You can flick the board on screen in the meantime. Same tricks, same names.'),
+        h('div.stack', h('button.btn.red', { onclick: () => { app.store.set({ control: 'flick' }); if (again) app.show(Settings); else steps.stance(); } }, 'Flick for now'), h('button.btn.quiet', { onclick: () => steps.safety() }, 'Try again')));
+    },
+
+    stance() {
+      const choose = (s) => { app.store.set({ stance: s }); app.stage.setStance(s); if (app.control === 'throw') steps.level(); else steps.first(); };
+      const b = (s, name, line) => h('button', { onclick: () => choose(s), 'aria-pressed': String(app.d.ready && app.d.stance === s) }, raw(FEET(s === 'goofy')), h('span', h('b', name), line));
+      put(again ? null : dots('stance'), title('Which foot goes first?'), h('p', 'Run and slide on a slippery floor. The foot in front is your front foot.'), h('div.pick', b('regular', 'Regular', 'Left foot first'), b('goofy', 'Goofy', 'Right foot first')));
+    },
+
+    level() {
+      ball = h('i'); const ring = h('div.level', ball); const msg = h('p', { style: { textAlign: 'center' }, role: 'status' }, 'Hold it flat in your hand, screen up.'); still = 0;
+      put(title('Hold it like a tray'), h('p', 'Every throw starts and ends like this, with the top of the phone pointing away from you.'), ring, msg, h('button.btn.quiet', { style: { width: '100%' }, onclick: () => { app.motion.frame.confirmFaceUp(app.motion.lastRaw?.a); steps.first(); } }, 'It is flat already'));
+      app.motion.onSample = (s) => {
+        if (!ball || gone) return; const g = Math.hypot(...s.a) || 1; const x = s.a[0] / g; const y = s.a[1] / g; const flat = Math.abs(s.a[2] / g) > 0.965 && Math.abs(g - 9.81) < 1.6; const clampR = (v) => Math.max(-44, Math.min(44, v * 120));
+        ball.style.transform = `translate(${clampR(x)}px,${clampR(-y)}px)`; ring.classList.toggle('ok', flat); still = flat ? still + 1 : 0;
+        if (still > 45) { app.motion.frame.confirmFaceUp(s.a); ball = null; app.haptics.play('clean'); app.sound.play('cowbell'); steps.first(); }
+      };
+    },
+
+    first() {
+      ball = null; app.motion.onSample = () => {};
+      const was = app.d.ready; app.store.set({ ready: true }); app.d.seen.step = null; app.store.save();
+      if (again && was) return app.show(Settings);
+      return app.play({ mode: 'free', lesson: { next: () => app.show(Home, { hello: true }) } });
+    },
+  };
+
+  async function ask(button) {
+    button.disabled = true; button.replaceChildren('Checking the sensors');
+    // Some hosts reload the page once motion is allowed, so leave a bookmark first.
+    app.d.seen.step = 'safety'; app.store.set({ control: 'throw' });
+    const ok = await app.motion.start(); if (gone) return;
+    if (!ok) { app.store.set({ control: 'flick' }); app.d.seen.step = null; steps.nope(app.motion.status); return; }
+    app.keepAwake(true); if (again && app.d.ready) steps.level(); else steps.stance();
+  }
+
+  const layout = () => { const { rig, stage } = app; const wide = rig.el.dataset.shape === 'wide'; stage.wordAt = wide ? 0.21 : 0.24; stage.setFrame(wide ? { x: rig.w * 0.36, y: 0, w: rig.w * 0.64, h: rig.h * 0.96 } : { x: 0, y: 0, w: rig.w, h: Math.max(190, card.offsetTop + 34) }); };
+  return { el, enter() { app.stage.home(); steps[(canThrow || step !== 'safety') && step ? step : again && canThrow ? 'safety' : 'hello'](); }, leave() { gone = true; app.motion.onSample = () => {}; }, layout };
+}
