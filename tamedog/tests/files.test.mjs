@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { version } from '../tools/stamp.mjs';
+import { PAGES, page, version } from '../tools/stamp.mjs';
 import { LANDINGS } from '../src/core/tricks.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..'); const read = (f) => readFileSync(join(root, f), 'utf8');
@@ -28,6 +28,18 @@ test('the page and the manifest only name files that exist', () => {
   for (const [, f] of read('index.html').matchAll(/(?:href|src|content)="((?:assets|src|vendor|style|manifest)[^"]*)"/g)) assert.ok(existsSync(join(root, f)), f);
   for (const i of JSON.parse(read('manifest.webmanifest')).icons) assert.ok(existsSync(join(root, i.src)), i.src);
 });
+
+const size = { png: (b) => [b.readUInt32BE(16), b.readUInt32BE(20)], jpg: (b) => { let i = 2; while (b[i + 1] < 0xc0 || b[i + 1] > 0xc2) i += 2 + b.readUInt16BE(i + 2); return [b.readUInt16BE(i + 7), b.readUInt16BE(i + 5)]; } };
+const measure = (f) => size[f.split('.').pop()](readFileSync(join(root, f)));
+
+test('pictures for installing are the size they claim to be', () => {
+  const lines = [...read('index.html').matchAll(/device-width:(\d+)px\) and \(device-height:(\d+)px\) and \(-webkit-device-pixel-ratio:(\d)\)[^>]*href="([^"]+)"/g)]; assert.ok(lines.length > 10); assert.equal(lines.length, walk('assets/launch').length);
+  for (const [, w, h, k, f] of lines) assert.deepEqual(measure(f), [w * k, h * k], f);
+  const { icons, screenshots } = JSON.parse(read('manifest.webmanifest')); assert.equal(screenshots.length, walk('assets/shots').length);
+  for (const { src, sizes, form_factor: form } of [...icons, ...screenshots]) { const [w, h] = measure(src); assert.equal(`${w}x${h}`, sizes, src); if (form) assert.ok(Math.max(w, h) <= 2.3 * Math.min(w, h) && (form === 'wide') === w > h, `browsers will not show ${src}`); }
+});
+
+test('the dog on the loading screen is the dog in the game', () => { for (const f of Object.keys(PAGES)) { const { now, want } = page(f); assert.equal(now, want, 'run: node tools/stamp.mjs'); } });
 
 test('the offline worker carries the version of these files', () => { const { now, want } = version(); assert.equal(now, want, 'run: node tools/stamp.mjs'); });
 

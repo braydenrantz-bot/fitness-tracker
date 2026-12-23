@@ -58,7 +58,6 @@ const button = (p, name) => p.getByRole('button', { name }).first();
 const SPIN = { left: [0, 0, 1], right: [0, 0, -1], back: [0, -1, 0], front: [0, 1, 0], wild: [1, 0, 0], tame: [-1, 0, 0] };
 const toss = (p, dir, deg, o) => p.evaluate(([a, d, o]) => window.phone.toss(a, d, o), [SPIN[dir], deg, o || {}]);
 
-// A swipe with the real pointer against a clock we control, landed when it comes round level.
 // Swipe the way the game shows for a trick and tap on its mark, with real
 // pointers and a clock held by hand. over: degrees past the mark; spot: tap on
 // the name of a grab; aim: as if the game had asked for this one; ms: how long the swipe takes.
@@ -195,6 +194,67 @@ test('a challenge link opens the friend\'s lap and keeps their score in view', a
   const q = await open({ store: READY, hash: '#line-nonsense' }); await q.locator('.home').waitFor(); await q.done();
 });
 
+const HELD = { ...READY, seen: { install: 2 } }; // has been offered the home screen often enough
+const started = (p) => p.waitForFunction(() => window.tamedog?.screen && document.getElementById('boot').hidden, null, { timeout: 45000 });
+
+test('an iPhone is shown how to put the game on the home screen, and is not nagged', async () => {
+  const p = await open({ device: 'iPhone 13', store: READY }); await p.getByText('Is there room for a dog').waitFor(); await button(p, 'Add it').click(); const card = p.getByRole('dialog', { name: 'Put it on your home screen' }); await card.waitFor();
+  assert.deepEqual(await card.locator('.howto li').allInnerTexts(), ['Tap •••, unless you can already see Share.', 'Tap Share.', 'Scroll down and tap Add to Home Screen.', 'Leave Open as Web App on and tap Add.']); await button(p, 'Got it').click(); assert.equal(await card.count(), 0);
+  await p.reload(); await started(p); await p.waitForTimeout(1800); assert.equal(await p.locator('.bubble').count(), 0, 'asked once is enough for now');
+  await button(p, /Settings/).click(); await button(p, 'Add it').click(); await card.waitFor(); await p.locator('.scrim').click({ position: { x: 5, y: 5 } }); assert.equal(await card.count(), 0, 'a tap beside it closes it'); assert.ok(await p.getByText('Controls').isVisible()); await p.done();
+});
+
+test('Android: the browser question waits until the player wants it, then nothing more is offered', async () => {
+  const p = await open({ device: 'Pixel 7', store: READY });
+  assert.ok(await p.evaluate(() => { const e = new Event('beforeinstallprompt', { cancelable: true }); e.prompt = async () => { window.__put = 1; window.dispatchEvent(new Event('appinstalled')); }; e.userChoice = Promise.resolve({ outcome: 'accepted' }); window.dispatchEvent(e); return e.defaultPrevented; }), 'the page keeps the question');
+  await p.getByText('Is there room for a dog').waitFor(); assert.equal(await p.evaluate(() => window.__put), undefined); await button(p, 'Add it').click(); await p.getByText('Tamedog is on your home screen.').waitFor(); assert.equal(await p.evaluate(() => window.__put), 1);
+  await button(p, /Settings/).click(); await p.getByText('Controls').waitFor(); assert.equal(await p.getByText('Home screen', { exact: true }).isVisible(), false); await p.done();
+});
+
+for (const [who, device, init] of [['iPhone', 'iPhone 13', () => { Object.defineProperty(navigator, 'standalone', { get: () => true }); }], ['Android', 'Pixel 7', () => { const real = window.matchMedia.bind(window); window.matchMedia = (q) => (/display-mode: standalone/.test(q) ? { matches: true, addEventListener() {} } : real(q)); }]]) test(`the installed app on ${who} does not ask to be installed`, async () => {
+  const p = await open({ device, store: READY, init }); await p.waitForTimeout(who === 'iPhone' ? 1800 : 4600); assert.equal(await p.locator('.bubble').count(), 0); await button(p, /Settings/).click(); await p.getByText('Controls').waitFor(); assert.equal(await p.getByText('Home screen', { exact: true }).isVisible(), false); await p.done();
+});
+
+test('the back button closes one thing at a time and only leaves the game from the lodge', async () => {
+  const p = await open({ device: 'Pixel 7', store: HELD }); const home = p.locator('.home'); const ask = p.getByRole('dialog', { name: 'Leave this run?' });
+  await button(p, /Shop/).click(); await p.getByRole('tab', { name: 'Skies' }).waitFor(); await p.goBack(); await home.waitFor();
+  await button(p, /Trickbook/).click(); await p.locator('[data-id="back1"]').click(); await button(p, 'Next trick').waitFor(); await p.goBack(); await p.locator('[data-id="back1"]').waitFor(); await p.goBack(); await home.waitFor();
+  await button(p, /Settings/).click(); await button(p, 'Add it').click(); await p.getByRole('dialog').waitFor(); await p.goBack(); assert.equal(await p.getByRole('dialog').count(), 0); assert.ok(await p.getByText('Controls').isVisible(), 'the card closed, the page behind it stayed'); await p.goBack(); await home.waitFor();
+  await button(p, /Park Lap/).click(); await flick(p, 'back1'); await p.goBack(); await ask.waitFor(); await p.goBack(); assert.equal(await ask.count(), 0, 'back again takes the question away'); assert.equal(await p.evaluate(() => window.tamedog.screen.run.n), 1);
+  await p.goBack(); await ask.getByRole('button', { name: 'Leave' }).click(); await home.waitFor(); await p.waitForTimeout(300); assert.deepEqual(p.errors, []); await p.goBack(); assert.equal(p.url(), 'about:blank'); await p.done();
+});
+
+test('throwing, the back button has to be meant', async () => {
+  const p = await open({ device: 'Pixel 7', motion: true, store: { ...HELD, control: 'throw' } }); await p.waitForFunction(() => window.tamedog.motion.status === 'live'); await button(p, /Park Lap/).click(); await phase(p, 'ready');
+  await p.goBack(); await p.getByText('Go back once more to leave.').waitFor(); assert.equal(await p.locator('.home').count(), 0); await p.goBack(); await p.locator('.home').waitFor(); await p.done();
+});
+
+test('the first lessons, played in real time: a flip, a double, a spin, and on to a lap', async () => {
+  const p = await open({ device: 'Pixel 7' }); await button(p, /flick/i).click(); await button(p, /Regular/).click();
+  for (const [id, name, ms] of [['back1', 'Backflip', 150], ['back2', 'Double Backflip', 60], ['spin-bs-180', 'Backside 180', 150]]) {
+    await phase(p, 'ready'); assert.ok((await p.locator('.ask').innerText()).endsWith(name));
+    // Swipe where the arrow is, then tap when the bar says so, as a player would.
+    await p.evaluate(async ([id, ms]) => {
+      const { strokeFor } = await import('./src/input/flick.js'); const c = window.tamedog.screen; const s = strokeFor(id, c.input); const [a, b] = [c.map.at(...s.from), c.map.at(...s.to)]; const until = async (f) => { while (!f()) await new Promise((r) => { requestAnimationFrame(r); }); };
+      const at = (n, x, y, pointerId) => document.elementFromPoint(x, y).dispatchEvent(new PointerEvent(n, { bubbles: true, pointerId, pointerType: 'touch', clientX: x, clientY: y })); const t0 = performance.now(); at('pointerdown', a.x, a.y, 1);
+      for (let k = 0; k < 1;) { await new Promise((r) => { setTimeout(r, 10); }); k = Math.min(1, (performance.now() - t0) / ms); at('pointermove', a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, 1); } at('pointerup', b.x, b.y, 1);
+      await until(() => document.querySelector('.gauge .word.now')); at('pointerdown', 200, 380, 2); at('pointerup', 200, 380, 2);
+    }, [id, ms]);
+    assert.equal(await poster(p), name); await p.waitForTimeout(450); await p.touchscreen.tap(200, 380);
+  }
+  await p.getByText('Your first Park Lap').waitFor(); await button(p, 'Ride it').click(); await phase(p, 'ready'); assert.equal(await p.evaluate(() => window.tamedog.screen.mode), 'lap'); await p.done();
+});
+
+test('a swipe on the poster goes straight into the next jump', async () => {
+  const p = await open({ store: READY }); await button(p, /Park Lap/).click(); assert.equal(await flick(p, 'back1'), 'Backflip'); await p.waitForTimeout(450); const move = async (x) => { await p.evaluate(() => { window.__t += 0.02; }); await p.mouse.move(x, 420); };
+  await p.mouse.move(760, 420); await p.mouse.down(); for (const x of [720, 680, 640, 600, 560, 520]) await move(x); await p.mouse.up(); await phase(p, 'air'); assert.equal(await p.evaluate(() => window.tamedog.screen.run.n), 1); await p.done();
+});
+
+test('any poster can be kept, not only the last one', async () => {
+  const p = await open({ store: READY }); await button(p, /Park Lap/).click(); await flick(p, 'back1'); const [file] = await Promise.all([p.waitForEvent('download'), button(p, 'Share this poster').click()]); assert.equal(file.suggestedFilename(), 'tamedog-backflip.png');
+  const b = fs.readFileSync(await file.path()); assert.deepEqual([b.readUInt32BE(16), b.readUInt32BE(20)], [1080, 1350]); await p.getByText('Poster saved.').waitFor(); assert.equal(await p.evaluate(() => window.tamedog.screen.phase), 'shown', 'the game waits'); await p.done();
+});
+
 test('works with storage switched off', async () => {
   const p = await open({ init: () => { Object.defineProperty(window, 'localStorage', { get() { throw new Error('denied'); } }); } }); await button(p, 'Get on the lift').click(); await button(p, /Regular/).click(); await phase(p, 'ready'); await p.done();
 });
@@ -265,7 +325,7 @@ test('paging through the trickbook keeps the keyboard on the button', async () =
 
 test('settings do what they say, and starting over needs two taps', async () => {
   const p = await open({ store: { ...READY, tricks: { back1: { n: 3, stomped: 1, sw: 0, grabs: [], first: 1 } } } }); await button(p, /Settings/).click(); await p.getByRole('switch', { name: 'Sound' }).click(); await button(p, 'Goofy').click(); await p.getByLabel('Name on challenges').fill('zoë!!'); await p.getByLabel('Name on challenges').blur(); let s = await save(p); assert.deepEqual([s.sound, s.stance, s.name], [false, 'goofy', 'ZOE']);
-  await button(p, 'Start over').click(); assert.equal((await save(p)).tricks.back1.n, 3); await button(p, /Tap again/).click(); await p.getByText('Your phone is the snowboard').waitFor(); s = await save(p); assert.deepEqual(s.tricks, {}); await p.done();
+  await button(p, 'Start over').click(); assert.equal((await save(p)).tricks.back1.n, 3); await button(p, /Click again/).click(); await p.getByText('Your phone is the snowboard').waitFor(); s = await save(p); assert.deepEqual(s.tricks, {}); await p.done();
 });
 
 for (const [who, o] of [['a phone', { device: 'Pixel 7' }], ['a desktop', {}]]) test(`a monkey on ${who} cannot break it`, async () => {

@@ -51,5 +51,5 @@ export function SnowResult(app, { game, level, again }) {
   const card = h('div.card', dog ? h('div', { style: { width: '118px', marginBottom: '10px' } }, raw(dogHeadSVG({ mood: youWon ? 'wince' : 'stoked', goggles: youWon ? 'up' : 'down' }))) : null, h('h2', { 'data-focus': true, tabindex: '-1' }, head), h('p', text), h('p', `${sets} ${sets === 1 ? 'trick was' : 'tricks were'} set, ${game.log.filter((o) => o.kind === 'matched').length} matched.`),
     h('div.stack', h('button.btn.red', { onclick: again }, 'Play again'), h('button.btn.quiet', { onclick: () => app.show(Home) }, 'Back to the lodge')));
   const el = h('div.screen', card);
-  return { el, enter() { app.stage.home(); app.sound.play(youWon || !dog ? 'win' : 'lose'); }, layout() { const { rig, stage } = app; const wide = rig.el.dataset.shape === 'wide'; stage.wordAt = 0.2; stage.setFrame(wide ? app.beside(card) : { x: 0, y: 0, w: rig.w, h: Math.max(180, card.offsetTop + 40) }); } };
+  return { el, enter() { app.stage.home(); app.sound.play(youWon || !dog ? 'win' : 'lose'); }, layout() { const { rig, stage } = app; const wide = rig.el.dataset.shape === 'wide'; const st = rig.inset[0]; stage.wordAt = 0.2; stage.setFrame(wide ? app.beside(card) : { x: 0, y: st, w: rig.w, h: Math.max(180, card.offsetTop - st + 40) }); } };
 }

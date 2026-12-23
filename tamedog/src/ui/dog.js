@@ -111,10 +111,8 @@ export function drawDogHead(ctx, x, y, size, on, off) {
   fill(HEAD.earL, on); fill(HEAD.earR, on); fill(HEAD.skull, on);
   // carve the light parts back out
   fill('M100 26C96 40 96 58 91 72C86 86 72 88 69 100C65 113 72 122 82 121C90 121 96 117 100 111C104 117 110 121 118 121C128 122 135 113 131 100C128 88 114 86 109 72C104 58 104 40 100 26Z', off);
-  ctx.strokeStyle = off; ctx.lineWidth = 3;
-  ctx.stroke(new Path2D('M61 42C57 60 56 78 52 96M139 42C143 60 144 78 148 96'));
   ctx.strokeStyle = off; ctx.lineWidth = 5;
-  ctx.stroke(new Path2D('M65 70L84 67M135 70L116 67'));
+  ctx.stroke(new Path2D('M61 42C57 60 56 78 52 96M139 42C143 60 144 78 148 96M65 70L84 67M135 70L116 67'));
   ctx.fillStyle = off;
   for (const e of [75, 125]) { ctx.beginPath(); ctx.arc(e, 70.5, 4.8, 0, Math.PI); ctx.fill(); }
   fill(HEAD.nose, on);

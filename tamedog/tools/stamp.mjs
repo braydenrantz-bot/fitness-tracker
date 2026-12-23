@@ -1,7 +1,7 @@
 // Run before every release:  node tools/stamp.mjs
 // Prints the dog into index.html, where he shows before any script has arrived,
-// and into the page for lost visitors, which has no script at all, and gives the offline worker a new version whenever any game file
-// changes, so players get the new set.
+// and into the page for lost visitors, which has no script at all. Then gives the
+// offline worker a new version if any game file changed, so players get the new set.
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

@@ -20,7 +20,7 @@ export class App {
     this.toasts = h('div.toasts', { role: 'status', 'aria-live': 'polite' });
     ui.append(this.toasts);
     this.screen = null; this.busy = false; this.sheet = null;
-    install.onChange = (done) => { if (done) this.toast('Tamedog is on your home screen.', 'check'); this.screen?.installable?.(); };
+    install.onChange = (done) => { if (done) this.toast(this.touch ? 'Tamedog is on your home screen.' : 'Tamedog is installed.', 'check'); this.screen?.installable?.(); };
     // iPhones have no back button, and there the extra step would only switch on a swipe that gets in the way of flicking.
     this.trail = !host.embedded && !install.apple; window.addEventListener('popstate', () => this.#wentBack());
     store.on(() => this.sync());

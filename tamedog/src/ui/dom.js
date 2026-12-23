@@ -1,6 +1,12 @@
 // Small helpers for building the interface.
 
+import { coarse } from '../platform/rig.js';
+
 const SVG = /^\s*<svg/;
+
+// With a mouse there is nothing to tap, so every sentence says click instead.
+const CLICKS = { Tap: 'Click', tap: 'click', Tapped: 'Clicked', tapped: 'clicked' };
+const spoken = (s) => (coarse() ? s : s.replace(/\b[Tt]ap(ped)?\b/g, (w) => CLICKS[w]));
 
 /** h('button.sign', { onclick, 'aria-label': 'x' }, 'text', child, [more]) */
 export function h(spec, props, ...kids) {
@@ -23,7 +29,7 @@ function add(el, kids) {
   for (const k of kids.flat(3)) {
     if (k == null || k === false) continue;
     // Only our own drawings are ever inserted as markup; everything else is text.
-    if (k instanceof Raw) el.insertAdjacentHTML('beforeend', k.s); else el.append(k.nodeType ? k : String(k));
+    if (k instanceof Raw) el.insertAdjacentHTML('beforeend', k.s); else el.append(k.nodeType ? k : spoken(String(k)));
   }
 }
 

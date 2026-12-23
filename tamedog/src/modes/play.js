@@ -54,7 +54,7 @@ class Controller {
 
     this.surface = h('div.hit', { style: { position: 'absolute', inset: '0', touchAction: 'none' }, role: 'application', 'aria-label': control === 'throw' ? 'Throw your phone to do a trick' : 'Arrow keys flip the board, A and D spin it. Hold for power, let go to send it, then press space to land.', tabindex: '0', 'data-focus': true });
     this.hud = h('div.hud'); this.ask = h('div.ask'); this.layer = h('div');
-    this.el = h('div.screen.pass-through.play', this.surface, this.layer, this.ask, this.hud);
+    this.el = h(`div.screen.pass-through.play.${this.mode}`, this.surface, this.layer, this.ask, this.hud);
     this.#buildHud();
 
     const on = {
@@ -113,7 +113,7 @@ class Controller {
     const n = this.run?.n || this.game?.log.length; if (this.asking) return; if (!n || this.over) { this.app.show(Home); return; }
     if (this.phase === 'air') this.pause(); const { input } = this; const was = input.state; if (this.phase === 'ready') input.disarm();
     const stay = h('button.btn.red', { onclick: () => this.asking() }, 'Keep riding');
-    const box = h('div.hit', { style: { position: 'absolute', inset: '0' } }, h('div.scrim', { onclick: () => this.asking() }), h('div.card.mid', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Leave this run?' }, h('h2', 'Leave this run?'),
+    const box = h('div.over.hit', h('div.scrim', { onclick: () => this.asking() }), h('div.card.mid', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Leave this run?' }, h('h2', 'Leave this run?'),
       h('p', this.run ? `${num(this.run.total)} points after ${plural(n, 'jump')}. They will not be kept.` : 'The game is not over. Leaving hands it to nobody.'), h('div.stack', stay, h('button.btn.quiet', { onclick: () => this.app.show(Home) }, 'Leave'))));
     this.asking = () => { this.asking = null; box.remove(); if (this.phase === 'ready' && was !== 'off') this.#ready(); this.surface.focus({ preventScroll: true }); };
     this.el.append(box); stay.focus({ preventScroll: true });
@@ -203,7 +203,7 @@ class Controller {
     if (this.game?.storm) return chip(icon('flake', 20), h('span', 'Storm: a missed set is a letter too'));
     const them = this.rival?.jumps[r?.n]; const theirs = them && `${this.rival.name || 'They'}: ${them.bail ? 'bailed here' : `${trickName(them.id, them.switched)}, ${num(them.points)}`}`;
     if (r?.money) return chip(icon('flake', 20), h('span', theirs ? [`Money booter: points ×${MONEY_MULT}`, h('br'), theirs] : `Last jump: the money booter. Points ×${MONEY_MULT}.`));
-    if (r?.closed) return chip(raw(SIGNS[r.closed]), h('span', r.storm < 1 ? ['Double blacks only, in a storm', h('br'), `Every landing has to be tidier: ${Math.round(100 * r.storm)}%`] : { green: 'Green trails are closed', blue: 'Green and blue trails are closed', black: 'Only double blacks are open' }[r.closed]));
+    if (r?.closed) return chip(raw(SIGNS[r.closed === 'black' ? 'double' : r.closed]), h('span', r.storm < 1 ? ['Double blacks only, in a storm', h('br'), `Landing marks down to ${Math.round(100 * r.storm)}%`] : { green: 'Green trails are closed', blue: 'Green and blue trails are closed', black: 'Only double blacks are open' }[r.closed]));
     return theirs ? chip(h('span', theirs)) : null;
   }
 
@@ -308,7 +308,7 @@ class Controller {
     const L = lockup(c.lines.map((l) => ({ ...l, cap: l.cap * k })), width);
     c.el.replaceChildren(...[L.el, c.extra].filter(Boolean));
     // Room for the score, the dog if he has something to say, and the line at the foot.
-    const dog = this.game?.players.some((p) => p.dog); const said = c.extra?.querySelector('.dogsays') ? c.extra.offsetHeight + 62 : 0; const below = wide ? 104 : Math.max(said, short ? (dog ? 160 : 118) : dog ? 174 : 158); const top = Math.round(rig.h - rig.inset[2] - below - L.height);
+    const dog = this.game?.players.some((p) => p.dog); const said = c.extra?.querySelector('.dogsays') ? c.extra.offsetHeight + 62 : 0; const below = Math.max(said, wide ? (dog ? 162 : 104) : short ? (dog ? 160 : 118) : dog ? 174 : 158); const top = Math.round(rig.h - rig.inset[2] - below - L.height);
     Object.assign(c.el.style, { left: '0', right: '0', width: 'auto', top: `${top}px`, padding: `0 ${(rig.w - width) / 2}px` });
     c.width = width; const roof = (wide ? 14 : short ? 58 : 84) + rig.inset[0]; stage.setFrame({ x: 0, y: roof, w: rig.w, h: top - roof + 5 }); this.#placeStamps();
   }
@@ -351,7 +351,7 @@ class Controller {
   // Off the type and off the boards: over the jump at the left, and in the far corner of the sky.
   #placeStamps() {
     const { rig } = this.app; const wide = rig.el.dataset.shape === 'wide'; const top = parseFloat(this.card.el.style.top); const edge = wide ? (rig.w - this.card.width) / 2 - 34 : 15;
-    for (const { s, right } of this.card.stamps || []) Object.assign(s.style, { [right ? 'right' : 'left']: `${edge}px`, top: `${right ? (wide ? top - 98 : rig.inset[0] + 66) : top - s.offsetHeight - (wide ? -14 : 10)}px` });
+    for (const { s, right } of this.card.stamps || []) Object.assign(s.style, { [right ? 'right' : 'left']: `${edge}px`, top: `${right ? (wide ? top - 98 : rig.inset[0] + 66) : top - s.offsetHeight - 10}px` });
   }
 
   // His room is kept from the start, so the poster stays put when he speaks up.

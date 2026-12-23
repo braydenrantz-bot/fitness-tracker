@@ -9,7 +9,7 @@ import { copy } from '../platform/share.js';
 const b = (t) => ['b', t]; // a word that is written on a button
 const STEPS = {
   safari: [
-    ['more', ['Tap ', b('•••'), ' next to the address. If you can already see Share, skip this.']],
+    ['more', ['Tap ', b('•••'), ', unless you can already see Share.']],
     ['share', ['Tap ', b('Share'), '.']],
     ['add', ['Scroll down and tap ', b('Add to Home Screen'), '.']],
     ['check', ['Leave ', b('Open as Web App'), ' on and tap ', b('Add'), '.']],
@@ -43,6 +43,6 @@ export async function install(app) {
   const title = how === 'mac' ? 'Put it in your Dock' : 'Put it on your home screen';
   me = sheet(app, title, h('h2', title), h('p', 'It opens full screen and plays without a signal.'),
     h('ol.howto', STEPS[how].map(([icon, words]) => h('li', h('i', raw(ICONS[icon])), h('span', words.map((w) => (Array.isArray(w) ? h(w[0], w[1]) : w)))))),
-    how === 'safari' || how === 'ios' ? h('p.small', 'The app starts with scores of its own. What you have here stays in the browser.') : null,
+    how === 'safari' || how === 'ios' ? h('p.small', 'The app keeps its own scores, apart from the ones in the browser.') : null,
     h('div.stack', done));
 }

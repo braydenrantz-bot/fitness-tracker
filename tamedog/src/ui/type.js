@@ -5,6 +5,7 @@ import { h } from './dom.js';
 
 const CAP = 0.715; // cap height of Anybody, in em
 const AXIS = [50, 60, 75, 100, 125, 150];
+const RULE = 34; // px: a rule and the space beside it, at the least
 const memo = new Map();
 let ruler;
 
@@ -28,14 +29,19 @@ export function setLine(text, width, cap) {
 
 /**
  * lines: [{ text, cap, cls }]. Short lines that cannot fill the measure get
- * rules either side. Returns { el, height }.
+ * rules either side, or a little air between the letters where a rule would be
+ * no more than a dot. Returns { el, height }.
  */
 export function lockup(lines, width, gap = 7) {
   const el = h('div.lockup', { style: { width: `${width}px` } }); let height = 0;
   lines.filter((l) => l.text).forEach((l, i) => {
     const s = setLine(l.text.toUpperCase(), width, l.cap);
     const line = h(`div.line.disp${l.cls ? `.${l.cls}` : ''}`, { style: { height: `${s.cap}px`, lineHeight: `${s.cap}px`, fontSize: `${s.fs}px`, fontStretch: `${s.axis}%`, marginTop: i ? `${gap}px` : '0', '--i': i } }, h('span', l.text));
-    if (!s.full) { line.classList.add('ruled'); line.prepend(h('i')); line.append(h('i')); }
+    if (!s.full) {
+      const spare = width - (widths(l.text.toUpperCase())[AXIS.length - 1] * s.fs) / 100; const gaps = l.text.length - 1; const air = spare / gaps;
+      if (spare / 2 < RULE && air < s.cap * 0.3) Object.assign(line.firstChild.style, { letterSpacing: `${air}px`, marginRight: `${-air}px` });
+      else { line.classList.add('ruled'); line.prepend(h('i')); line.append(h('i')); }
+    }
     el.append(line); height += s.cap + (i ? gap : 0);
   });
   return { el, height };
