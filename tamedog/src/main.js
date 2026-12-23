@@ -6,7 +6,7 @@ import { Store, safeStorage } from './platform/store.js';
 import { Sound } from './platform/audio.js';
 import { Haptics } from './platform/haptics.js';
 import { codeFrom } from './platform/share.js';
-import { claudeHost } from './platform/host.js';
+import { Host } from './platform/host.js';
 import { MotionSource } from './core/sensors.js';
 import { Stage } from './scene/stage.js';
 import { decodeLine } from './game/line.js';
@@ -24,7 +24,7 @@ async function boot() {
   $('boot-dog').innerHTML = dogHeadSVG({ mood: 'still', goggles: 'down' });
   const rig = new Rig($('rig'));
   const store = new Store(safeStorage());
-  const host = await claudeHost();
+  const host = new Host(window);
   store.watch(window);
   // A font that is slow or will not load must not hold the lift.
   const fonts = Promise.race([Promise.allSettled(FONTS.map((f) => document.fonts.load(f, 'TAMEDOG 0123456789'))), new Promise((r) => setTimeout(r, 6000))]);
@@ -35,7 +35,7 @@ async function boot() {
   $('world').addEventListener('webglcontextlost', (e) => { e.preventDefault(); sorry('Lost the light', 'The graphics chip dropped out.'); $('boot').hidden = false; $('boot').classList.remove('out'); });
   $('world').addEventListener('webglcontextrestored', () => location.reload());
 
-  const motion = new MotionSource(); motion.host = host.motion || null;
+  const motion = new MotionSource(); motion.host = host;
   const app = new App({ rig, stage, store, sound: new Sound(), haptics: new Haptics(), motion, ui: $('ui'), host });
   app.Play = Play; window.tamedog = app;
 
@@ -47,7 +47,7 @@ async function boot() {
   requestAnimationFrame(() => requestAnimationFrame(() => {
     $('boot').classList.add('out'); setTimeout(() => { $('boot').hidden = true; }, 420);
     // Android mostly hands over the sensors without asking; iPhones want a tap first.
-    if (d.control === 'throw' && d.ready) motion.start({ quiet: true });
+    host.ready.then(() => { if (d.control === 'throw' && d.ready && motion.status === 'idle') motion.start({ quiet: true }); });
   }));
 
   if ('serviceWorker' in navigator && location.protocol === 'https:' && !host.embedded) offline();

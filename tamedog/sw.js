@@ -5,7 +5,7 @@
 // whose names start with "tamedog-". Another app on the same address may clear
 // every cache it does not know; then the set is fetched again.
 
-const VERSION = 'eae84408b2'; // written by tools/stamp.mjs, from what is in the files
+const VERSION = '6007802d20'; // written by tools/stamp.mjs, from what is in the files
 const CACHE = `tamedog-${VERSION}`;
 const FILES = [
   'index.html', 'style.css', 'manifest.webmanifest', 'vendor/three.js',

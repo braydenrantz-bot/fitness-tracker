@@ -92,6 +92,7 @@ export class App {
     if (this.control === 'throw' && this.motion.status !== 'live') {
       if (this.starting) return; this.starting = true; // the question may sit there for a while
       const ok = await this.motion.start(); this.starting = false;
+      if (this.motion.status === 'tap') { this.toast('Tap once more to allow motion.', 'dials'); return; }
       if (!ok) this.toast('No motion sensor, so you are flicking for now.', 'dials');
     }
     this.show(this.Play, opts);

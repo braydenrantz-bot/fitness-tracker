@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { simulateThrow, simulateHand, idealPath, withRates, mulberry } from '../src/core/sim.js';
 import { FlightDetector } from '../src/core/flight.js';
-import { SensorFrame } from '../src/core/sensors.js';
+import { MotionSource, SensorFrame } from '../src/core/sensors.js';
+import { Host } from '../src/platform/host.js';
 import { ALL_IDS, classify, parseId, trickName, gradeLanding, inBook } from '../src/core/tricks.js';
 import { RAD, DEG, qMul, qFromAxisAngle, heading, attitudeFromUp, upInBody, yawQuat, qRotate } from '../src/core/quat.js';
 import { detect, truthOf, randomThrow } from '../tools/montecarlo.mjs';
@@ -176,4 +177,46 @@ test('book ids are unique, parse, and have names', () => {
   const names = ALL_IDS.map((id) => trickName(id));
   assert.equal(new Set(names).size, names.length, names.filter((n, i) => names.indexOf(n) !== i).join());
   assert.ok(ALL_IDS.every((id) => parseId(id) && inBook(id)));
+});
+
+// A phone that, like an iPhone, only shows its question straight from a tap.
+function strictPhone({ claude, says = 'granted' } = {}) {
+  let tapping = false; const heard = new Set();
+  const win = {
+    navigator: { userAgent: 'iPhone' }, setTimeout: globalThis.setTimeout, claude, asked: 0,
+    addEventListener: (n, f) => heard.add(f), removeEventListener: (n, f) => heard.delete(f),
+    DeviceMotionEvent: { requestPermission: async () => { win.asked++; if (!tapping) throw Object.assign(new Error('needs a tap'), { name: 'NotAllowedError' }); if (says === 'granted') setTimeout(() => { for (let i = 0; i < 5; i++) heard.forEach((f) => f({ timeStamp: 1000 + i * 16, accelerationIncludingGravity: { x: 0, y: 0, z: -9.8 }, rotationRate: { alpha: 0, beta: 0, gamma: 0 } })); }, 5); return says; } },
+  };
+  const host = new Host(win); const motion = new MotionSource({ win }); motion.host = host;
+  return { win, host, motion, heard, tap: () => { tapping = true; const p = motion.start(); tapping = false; return p; } };
+}
+const claudeWith = (o) => ({ use: async (name) => (name === 'permissions' ? o : null) });
+
+test('on an iPhone the question comes straight from the tap', async () => {
+  const p = strictPhone(); assert.equal(await p.tap(), true); assert.equal(p.motion.status, 'live');
+  const no = strictPhone({ says: 'denied' }); assert.equal(await no.tap(), false); assert.equal(no.motion.status, 'denied');
+});
+
+test('inside a Claude page: allowed before, the browser is asked inside the tap', async () => {
+  const p = strictPhone({ claude: claudeWith({ state: async () => 'granted', request: async () => assert.fail('no need to ask again') }) }); await p.host.ready;
+  assert.equal(await p.tap(), true); assert.equal(p.win.asked, 1);
+});
+
+test('inside a Claude page: the first yes uses up the tap, so one more is needed and only one', async () => {
+  let state = 'prompt'; const p = strictPhone({ claude: claudeWith({ state: async () => state, request: async () => { await new Promise((r) => setTimeout(r, 5)); state = 'granted'; } }) }); await p.host.ready;
+  assert.equal(await p.motion.start({ quiet: true }), false); assert.equal(p.heard.size, 0, 'a quiet start must not bring up the host question');
+  assert.equal(await p.tap(), false); assert.equal(p.motion.status, 'tap'); assert.equal(await p.tap(), true); assert.equal(p.motion.status, 'live');
+  // A host that will not make up its mind cannot keep the player tapping.
+  const stuck = strictPhone({ says: 'denied', claude: claudeWith({ state: async () => 'prompt', request: async () => { await new Promise((r) => setTimeout(r, 5)); } }) }); await stuck.tap(); assert.equal(stuck.motion.status, 'tap'); await stuck.tap(); assert.equal(stuck.motion.status, 'denied');
+});
+
+test('inside a Claude page: refused or impossible is said at once', async () => {
+  const app = strictPhone({ claude: claudeWith({ state: async () => 'unavailable' }) }); await app.host.ready; assert.equal(app.motion.reachable, false); assert.equal(await app.tap(), false); assert.deepEqual([app.motion.status, app.heard.size, app.win.asked], ['none', 0, 0]);
+  const no = strictPhone({ claude: claudeWith({ state: async () => 'denied', request: async () => {} }) }); await no.host.ready; assert.equal(await no.tap(), false); assert.equal(no.motion.status, 'denied');
+});
+
+test('a host that never answers holds nothing up', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] }); const p = strictPhone({ claude: { use: () => new Promise(() => {}) } }); assert.equal(p.host.embedded, true); assert.equal(p.host.save, null);
+  const answer = p.tap(); for (let i = 0; i < 12; i++) { t.mock.timers.tick(500); await new Promise((r) => setImmediate(r)); } await answer; assert.equal(p.motion.status, 'tap');
+  const next = p.tap(); for (let i = 0; i < 6; i++) { t.mock.timers.tick(100); await new Promise((r) => setImmediate(r)); } assert.equal(await next, true);
 });

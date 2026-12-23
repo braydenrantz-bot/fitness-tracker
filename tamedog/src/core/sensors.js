@@ -78,7 +78,8 @@ export class SensorFrame {
 
 /**
  * Access to the real sensors.
- * status: 'idle' | 'asking' | 'live' | 'denied' | 'none'
+ * status: 'idle' | 'asking' | 'live' | 'tap' | 'denied' | 'none'
+ * 'tap' means the browser wants a fresh tap before it asks its question.
  */
 export class MotionSource {
   constructor({ onSample, onStatus, win = globalThis } = {}) {
@@ -89,12 +90,17 @@ export class MotionSource {
     this.frame = new SensorFrame({ ios: isIOS(win.navigator) });
     this.lastRaw = null;
     this.count = 0;
-    this.host = null; // optional async step before the browser's own question
+    this.host = null; // a page around ours may guard the sensors too: { motion, askMotion() }, see platform/host.js
     this.handler = (e) => this.#event(e);
   }
 
   get mayExist() {
     return typeof this.win.DeviceMotionEvent !== 'undefined';
+  }
+
+  /** False where we already know that no answer would help. */
+  get reachable() {
+    return this.mayExist && this.host?.motion !== 'unavailable';
   }
 
   /**
@@ -104,21 +110,30 @@ export class MotionSource {
    */
   async start({ quiet = false } = {}) {
     if (this.status === 'live') return true;
-    if (!this.mayExist) return this.#set('none');
+    if (!this.reachable) return this.#set('none');
+    const again = this.status === 'tap'; // the host has had its say: this tap belongs to the browser
+    const guarded = !again && this.host && this.host.motion !== 'open';
+    if (quiet && guarded) return this.#set('idle'); // even listening would bring up the host's question
     this.#set('asking');
     this.win.removeEventListener('devicemotion', this.handler);
     this.count = 0;
-    this.win.addEventListener('devicemotion', this.handler);
     if (!quiet) {
-      // Some hosts keep sensors behind a permission of their own; this may reload the page.
-      if (this.host) { try { await this.host(); } catch { /* fall through and try anyway */ } }
+      // iPhones show their question only straight from a tap, so nothing may be waited for before it
+      // unless the host's own question has to come first. That one may reload the page.
+      if (guarded) {
+        await this.host.askMotion();
+        if (this.host.motion === 'unavailable') return this.#set('none');
+        if (this.host.motion === 'refused') return this.#set('denied');
+      }
       const D = this.win.DeviceMotionEvent;
+      this.win.addEventListener('devicemotion', this.handler);
       if (typeof D.requestPermission === 'function') {
-        let answer = 'denied';
-        try { answer = await D.requestPermission(); } catch { answer = 'denied'; }
-        if (answer !== 'granted' && this.count < 3) return this.#set('denied');
+        let answer;
+        try { answer = await D.requestPermission(); } catch (e) { answer = !again && e?.name === 'NotAllowedError' ? 'tap' : 'denied'; }
+        if (answer !== 'granted' && this.count < 3) return this.#set(answer === 'tap' ? 'tap' : 'denied');
       }
     }
+    this.win.addEventListener('devicemotion', this.handler);
     // Laptops have the API and no sensor: silence means there is none.
     for (let i = 0; i < 15 && this.count < 3; i++) await new Promise((r) => this.win.setTimeout(r, 100));
     // Keep listening either way: a phone that was too busy to answer may still turn up.

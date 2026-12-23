@@ -223,6 +223,17 @@ test('a new rider who follows a challenge link meets the challenge after the fir
   await button(p, 'Ride it').click(); await phase(p, 'ready'); await p.evaluate(() => { const c = window.tamedog.screen; while (!c.run.money) c.run.add({ id: 'air', landing: 'clean' }); }); await beat(p, 'back1'); await p.done();
 });
 
+test('inside a Claude page: allowing motion reloads it, and the player carries on from the same card', async () => {
+  const p = await open({ device: 'iPhone 13', motion: true, permission: 'granted', init: () => { const yes = () => sessionStorage.getItem('yes'); window.claude = { use: async (n) => (n === 'permissions' ? { state: async () => (yes() ? 'granted' : 'prompt'), request: () => new Promise(() => { sessionStorage.setItem('yes', '1'); setTimeout(() => location.reload(), 60); }) } : null) }; } });
+  await button(p, 'Throw my phone').click(); await Promise.all([p.waitForEvent('load'), button(p, /something soft/).click()]); await p.waitForFunction(() => window.tamedog?.host.motion === 'open' && document.getElementById('boot').hidden, null, { timeout: 15000 });
+  await p.getByText('Before you throw it').waitFor(); assert.equal(await p.evaluate(() => window.__asked), 0); await button(p, /something soft/).click(); await button(p, /Regular/).click(); await phase(p, 'ready'); assert.equal(await p.evaluate(() => window.tamedog.motion.status), 'live'); await toss(p, 'left', 360); assert.equal(await poster(p), 'Frontside 360'); await p.done();
+});
+
+test('inside the Claude app, where there is no motion, the player is told at once and can flick', async () => {
+  const p = await open({ device: 'iPhone 13', init: () => { window.claude = { use: async (n) => (n === 'permissions' ? { state: async () => 'unavailable' } : null) }; } });
+  await button(p, 'Throw my phone').click(); await p.getByText('Open this page in Safari or Chrome').waitFor(); assert.equal(await p.getByRole('button', { name: 'Try again' }).count(), 0); await button(p, 'Flick for now').click(); await button(p, /Goofy/).click(); await phase(p, 'ready'); await p.done();
+});
+
 test('lying the phone face down does not pass the level check or spoil the sensors', async () => {
   const p = await open({ device: 'iPhone 13', motion: true, permission: 'granted' }); await p.evaluate(() => window.phone.face(-1));
   await button(p, 'Throw my phone').click(); await button(p, /something soft/).click(); await button(p, /Regular/).click(); await p.getByText('Hold it like a tray').waitFor(); await p.getByText('reads as face down').waitFor(); assert.ok(await p.getByText('Hold it like a tray').isVisible());

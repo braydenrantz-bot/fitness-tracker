@@ -160,7 +160,7 @@ class Controller {
     if (this.game && want) return h('div.chip', raw(SIGNS[rating(want)]), h('span', `Match it: ${trickName(want)}`));
     const r = this.run;
     const them = this.rival?.jumps[r?.n]; const theirs = them && `${this.rival.name || 'They'}: ${them.bail ? 'bailed here' : `${trickName(them.id, them.switched)}, ${num(them.points)}`}`;
-    if (r?.money) return h('div.chip', raw(ICONS.flake.replace('<svg', '<svg width="20" height="20"')), h('span', theirs ? `Double points. ${theirs}` : 'Last jump: the money booter. Double points.'));
+    if (r?.money) return h('div.chip', raw(ICONS.flake.replace('<svg', '<svg width="20" height="20"')), h('span', theirs ? ['Money booter: double points', h('br'), theirs] : 'Last jump: the money booter. Double points.'));
     if (r?.closed) return h('div.chip', raw(SIGNS[r.closed]), h('span', { green: 'Green trails are closed', blue: 'Green and blue trails are closed', black: 'Only double blacks are open' }[r.closed]));
     return theirs ? h('div.chip', h('span', theirs)) : null;
   }
@@ -187,7 +187,7 @@ class Controller {
   #zones() {
     if (!this.app.d.grabs || this.phase === 'ready') return h('span');
     const names = { nose: 'Nose', tail: 'Tail', mute: 'Mute', indy: 'Indy', melon: 'Melon', stale: 'Stale' };
-    const at = ([x, y]) => (x ? { [x < 0 ? 'left' : 'right']: '10px', top: y > 0 ? '34%' : '60%' } : { left: '50%', transform: 'translateX(-50%)', [y > 0 ? 'top' : 'bottom']: y > 0 ? '13%' : '17%' });
+    const at = ([x, y]) => (x ? { [x < 0 ? 'left' : 'right']: '10px', top: y > 0 ? '34%' : '60%' } : { left: '50%', transform: 'translateX(-50%)', [y > 0 ? 'top' : 'bottom']: y > 0 ? '13%' : 'max(17%, 114px)' }); // clear of the timing bar on short phones
     return h('div.zones', { 'aria-hidden': 'true' }, Object.entries(grabSpots({ stance: this.stance, switched: this.switched })).map(([id, p]) => h('span', { style: at(p), 'data-grab': id }, names[id])));
   }
 

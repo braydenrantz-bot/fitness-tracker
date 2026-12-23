@@ -30,7 +30,7 @@ export function Onboard(app, { from = null, step = null } = {}) {
   const steps = {
     hello() {
       put(dots('hello'), title('Your phone is the snowboard'), h('p', canThrow ? 'Throw it, spin it, catch it. The game reads the spin and tells you which trick you just landed.' : 'On a phone you throw the real thing. Here you flick the board with a mouse, a finger or the arrow keys, and tap to land it.'),
-        h('div.stack', canThrow ? [h('button.btn.red', { onclick: steps.safety }, 'Throw my phone'), h('button.btn.line', { onclick: () => { app.store.set({ control: 'flick' }); steps.stance(); } }, 'Flick it on screen instead')] : h('button.btn.red', { onclick: () => { app.store.set({ control: 'flick' }); steps.stance(); } }, 'Get on the lift')));
+        h('div.stack', canThrow ? [h('button.btn.red', { onclick: () => (app.motion.reachable ? steps.safety() : steps.nope('none')) }, 'Throw my phone'), h('button.btn.line', { onclick: () => { app.store.set({ control: 'flick' }); steps.stance(); } }, 'Flick it on screen instead')] : h('button.btn.red', { onclick: () => { app.store.set({ control: 'flick' }); steps.stance(); } }, 'Get on the lift')));
     },
 
     safety() {
@@ -41,10 +41,12 @@ export function Onboard(app, { from = null, step = null } = {}) {
     },
 
     nope(status) {
-      put(title(status === 'denied' ? 'Motion is switched off' : 'No motion sensor here'),
-        h('p', status === 'denied' ? 'The game cannot feel a throw without it. Close this tab, open the page again and choose Allow. On iPhone it has to be Safari or Chrome, not a page inside another app.' : 'This browser is not passing on any movement. If you opened the game inside another app, open it in Safari or Chrome instead.'),
-        h('p', 'You can flick the board on screen in the meantime. Same tricks, same names.'),
-        h('div.stack', h('button.btn.red', { onclick: () => { app.store.set({ control: 'flick' }); if (again) app.show(Settings); else steps.stance(); } }, 'Flick for now'), h('button.btn.quiet', { onclick: () => steps.safety() }, 'Try again')));
+      const { host } = app; const off = status === 'denied'; const shut = host.motion === 'unavailable';
+      const why = off ? (host.embedded ? 'The game cannot feel a throw without it. Allow motion in the permissions of this page, then try again.' : 'The game cannot feel a throw without it. Close this tab, open the page again and choose Allow. On iPhone it has to be Safari or Chrome, not a page inside another app.')
+        : shut ? 'This app keeps the motion sensors to itself. Open this page in Safari or Chrome on your phone, and you can throw for real.' : 'This browser is not passing on any movement. If you opened the game inside another app, open it in Safari or Chrome instead.';
+      put(title(off ? 'Motion is switched off' : 'No motion sensor here'), h('p', why), h('p', 'You can flick the board on screen in the meantime. Same tricks, same names.'),
+        h('div.stack', h('button.btn.red', { onclick: () => { app.store.set({ control: 'flick' }); if (again) app.show(Settings); else steps.stance(); } }, 'Flick for now'),
+          shut ? null : h('button.btn.quiet', { onclick: async () => { if (host.motion === 'refused') await host.changeMind(); if (!gone) steps.safety(); } }, 'Try again')));
     },
 
     stance() {
@@ -78,6 +80,7 @@ export function Onboard(app, { from = null, step = null } = {}) {
     // Some hosts reload the page once motion is allowed, so leave a bookmark first.
     app.d.seen.step = 'safety'; app.store.set({ control: 'throw' });
     const ok = await app.motion.start(); if (gone) return;
+    if (app.motion.status === 'tap') { button.disabled = false; button.replaceChildren('Tap once more to allow motion'); return; }
     if (!ok) { app.store.set({ control: 'flick' }); app.d.seen.step = null; steps.nope(app.motion.status); return; }
     app.keepAwake(true); if (again && app.d.ready) steps.level(); else steps.stance();
   }

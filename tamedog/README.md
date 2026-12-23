@@ -66,6 +66,16 @@ between hands, never from how high the phone went.
 The browser tests throw a phone modelled as a rigid body, with sensor noise and
 lag. That is a good stand-in, not a phone.
 
+## Releasing
+
+    node tools/stamp.mjs               # new files, new version for offline players
+
+Players keep a whole version for playing offline and swap it for the next one as
+a set. The stamp in `sw.js` is what tells them there is a next one, and a test
+fails if you forget it. Once the game has an address of its own, put the full
+address in front of `assets/icons/social.jpg` in `index.html`, or links to it
+will have no picture.
+
 ## Thanks
 
 [three.js](https://threejs.org) (MIT), [Anybody](https://github.com/Etcetera-Type-Co/Anybody)
