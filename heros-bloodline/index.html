@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hero's Bloodline</title>
+<meta name="claude:search" content="A dice game about one family over fifty generations. Roll the family dice to fight along ten-stop roads, marry, retire or fall, and let a child carry on with inherited looks, traits, gear and grudges. Every ancestor carves a face into the dice. Storybook pictures, ten places, and a patient guest at the door. A roguelike legacy game for phone or computer, saved as you go.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2a2468">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232a2468'/%3E%3Cpath d='M6 5h20v12c0 6-4 9-10 11C10 26 6 23 6 17z' fill='%23cf2f46'/%3E%3Cpath d='M16 5h10v12c0 6-4 9-10 11z' fill='%238d1732'/%3E%3Cpath d='M16 8l2 3v7h-4v-7zM11 18h10v2H11zM15 20h2v4h-2z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<meta name="apple-mobile-web-app-title" content="Bloodline">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@500;700;800&family=Grenze+Gotisch:wght@600;800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="app" data-scene="title">
+  <section id="stage" aria-label="The scene"><div id="scene"></div><div id="actors"></div><p id="say" role="status" hidden></p><div id="title"></div></section>
+  <section id="panel" aria-label="Your family">
+    <header id="top"></header>
+    <div id="page"></div>
+    <footer id="foot"></footer>
+  </section>
+  <div id="tip" role="status" hidden></div>
+  <div id="notes" aria-live="polite"></div>
+  <section id="story" hidden><div id="story-pic"></div><button id="story-skip">Skip</button><div class="cap"><p id="story-text" aria-live="polite"></p><button id="story-next">Tap to go on</button></div></section>
+  <div id="modal" hidden><div id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1"></div></div>
+  <noscript>Hero's Bloodline needs JavaScript to run.</noscript>
+</main>
+<script src="js/data.js"></script>
+<script src="js/game.js"></script>
+<script src="js/faces.js"></script>
+<script src="js/beasts.js"></script>
+<script src="js/scenes.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/store.js"></script>
+<script src="js/install.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

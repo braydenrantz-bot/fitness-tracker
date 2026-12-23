@@ -1,0 +1,30 @@
+/* The rules, without a page. node --test "heros-bloodline/test/*.test.js" */
+const { test } = require('node:test'), assert = require('node:assert/strict'), { Bot, HB } = require('./bot.js'); require('../js/faces.js'); require('../js/beasts.js'); require('../js/scenes.js');
+const { Game } = HB, fresh = (o) => { const g = new Game({ now: () => 1 }); g.begin(Object.assign({ seed: 5 }, o)); return g; }, copy = (g) => Game.load(JSON.parse(JSON.stringify(g.s)));
+const toFight = (g) => { g.setOut(0); for (let i = 0; i < 40 && g.s.phase !== 'fight'; i++) { while (g.s.queue.length) g.choose(0, 0, 0); if (g.s.phase !== 'fight') g.pick(0, { who: 0, do: 'rest', choose: 1, leave: 1 }); } assert.equal(g.s.phase, 'fight'); return g; };
+
+test('every name used in the data exists', () => {
+  assert.equal(HB.REGIONS.length, 10); assert.equal(HB.TRUTHS.length, 10); for (const r of HB.REGIONS) { assert.ok(HB.scene(r.id).includes('<svg')); for (const f of [...r.foes, r.boss]) assert.ok(HB.FOE[f.id] && HB.beast(f.look, {}).includes('<svg'), f.id); }
+  for (const list of [HB.TRAITS, HB.LESSONS, HB.VIRTUES]) for (const t of list) { const said = HB.say(t.fx); assert.ok(said.length, t.id); assert.ok(!said.join().match(/undefined|NaN/), t.id + said); } for (const g of HB.GEAR) assert.ok(!HB.say(HB.gearFx({ id: g.id, lv: 3 })).join().match(/undefined|NaN/), g.id);
+  const all = JSON.stringify(HB.REGIONS) + JSON.stringify(HB.EVENTS) + JSON.stringify(HB.TRUTHS) + JSON.stringify(HB.ENDS); assert.ok(!/—|–/.test(all), 'dash in the text');
+});
+test('matching dice count for more, and crowns join the biggest group', () => {
+  const g = toFight(fresh()), T = (...a) => g.tally(a.map(([t, n]) => ({ t, n })), 0, {}); assert.equal(T(['s', 2], ['s', 2], ['x', 0], ['d', 1], ['d', 1]).mul.s, 1); const three = T(['s', 2], ['s', 2], ['s', 2], ['d', 1], ['d', 1]); assert.equal(three.mul.s, 1.5); assert.equal(T(['s', 2], ['s', 2], ['w', 3], ['d', 1], ['x', 0]).num.s, 3); assert.equal(T(['s', 2], ['s', 2], ['s', 2], ['s', 2], ['w', 2]).mul.s, 3); const many = T(['s', 2], ['w', 1], ['w', 9], ['w', 5], ['w', 2]); assert.equal(many.num.s, 3, 'only two crowns count'); assert.equal(many.s, Math.round(16 * 1.5));
+});
+test('kept dice do not move, and rerolls run out', () => {
+  const g = toFight(fresh()), f = g.s.fight; g.lock(0); g.lock(3); const at = [f.dice[0].i, f.dice[3].i]; let n = 0; while (g.reroll()) { n++; assert.deepEqual([f.dice[0].i, f.dice[3].i], at); } assert.ok(n >= 1 && n <= 4); assert.equal(f.rr, 0);
+});
+test('closing the game never changes what happens next', () => {
+  const g = toFight(fresh()), a = copy(g), b = copy(g); for (const q of [a, b]) { q.reroll(); q.strike(); } assert.deepEqual(a.s, b.s); a.reroll(); a.strike(); const c = copy(b); c.reroll(); c.strike(); assert.deepEqual(a.s, c.s);
+});
+test('going home alive leaves two marks, dying one, and the family dice carry on', () => {
+  const g = fresh(); g.setOut(0); g.s.road.step = g.s.hero.step = 5; g.s.queue = []; assert.ok(g.retire()); const marks = g.s.queue[0]; assert.equal(marks.kind, 'mark'); assert.equal(marks.left, 2); g.choose(0, 1, 2); assert.equal(g.s.dice[1][2].by, g.s.line[0].name); const dice = JSON.stringify(g.s.dice[1][2]); while (g.s.queue.length) g.choose(-1); assert.equal(g.s.phase, 'heirs'); g.inherit(0); assert.equal(g.s.gen, 2); assert.equal(JSON.stringify(g.s.dice[1][2]), dice);
+});
+test('a killer keeps a grudge and a thing, and it can be won back', () => { let seen = 0, back = 0; for (const k of [3, 4]) { const b = new Bot(k); for (let i = 0; i < 30; i++) { b.life(); if (b.g.s.nem.some((n) => n.gear)) seen++; } back += b.g.s.n.grudge; } assert.ok(seen > 0 && back > 0, seen + ' ' + back); });
+test('a family can be finished by going on, whichever way it ends', () => {
+  for (const [seed, end] of [[2, 'chair'], [3, 'door']]) { const b = new Bot(seed, { fightOn: end === 'door', tries: 4 }).run(90), s = b.g.s; assert.ok(s.won, 'no ending for ' + seed); assert.equal(s.phase, 'end'); assert.ok(s.gen >= 40 && s.gen <= 80, String(s.gen)); if (end === 'door') assert.equal(s.end, 'door'); const g = copy(b.g); g.carryOn(); assert.notEqual(g.s.phase, 'end'); }
+});
+test('broken or foreign saves are refused, not half read', () => { for (const d of [null, {}, { v: 1 }, { v: 99 }, [], 'x', Object.assign(JSON.parse(JSON.stringify(fresh().s)), { dice: 3 })]) assert.throws(() => Game.load(d)); });
+test('pressing the wrong thing at the wrong time does nothing', () => {
+  const g = fresh(), same = (f) => { const a = JSON.stringify(g.s); f(); assert.equal(JSON.stringify(g.s), a, String(f)); }; same(() => g.lock(0)); same(() => g.reroll()); same(() => g.strike()); same(() => g.setOut(4)); same(() => g.setOut(10)); same(() => g.inherit(0)); same(() => g.retire()); same(() => g.buy('hearth')); same(() => g.ask()); same(() => g.pick(0)); toFight(g); same(() => g.setOut(0)); same(() => g.lock(99)); same(() => g.aim(9)); same(() => g.retire());
+});
