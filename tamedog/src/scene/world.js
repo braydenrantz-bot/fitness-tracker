@@ -11,7 +11,7 @@ import {
 
 const RAD = Math.PI / 180;
 
-/** inks: [lit, soft shadow, shadow, rock or tree lit, rock or tree dark]; word: the big title, where the sky is too pale for the paper color */
+/** inks: [lit, soft shadow, shadow, rock or tree lit, rock or tree dark]; word: the big title, where the sky is too pale for the paper color; fog: how light a storm is, for dark lettering on a pale sky */
 export const SKIES = {
   bluebird: {
     name: 'Bluebird', price: 0, evening: 0,
@@ -47,7 +47,7 @@ export const SKIES = {
     peak: ['#f1f7fa', '#d3e1ea', '#b3c8d7', '#98afc2', '#7791a8'],
     wood: ['#f7fbfd', '#d2e0e9', '#b2c7d5', '#54758a', '#2d4a5f'],
     snow: ['#ffffff', '#dfeaf1', '#b9cedc', '#d3e1ea'],
-    ink: '#17303f', paper: '#ffffff', word: '#17303f', key: '#ffffff', fill: '#b5ccdc', bounce: '#ffffff', flakes: 1, wind: 0.9, dye: '#d9482b', cable: '#4b667a', cloud: 1.4, light: [0.94, 0.97, 1],
+    ink: '#17303f', paper: '#ffffff', word: '#17303f', key: '#ffffff', fill: '#b5ccdc', bounce: '#ffffff', flakes: 1, wind: 0.9, dye: '#d9482b', cable: '#4b667a', cloud: 1.4, fog: 1, light: [0.94, 0.97, 1],
   },
   slushcup: {
     name: 'Slush Cup', price: 900, evening: 0,
@@ -56,9 +56,22 @@ export const SKIES = {
     peak: ['#fffdf0', '#f3e2c0', '#d3b893', '#b07a54', '#5e3a35'],
     wood: ['#fffbe6', '#e6dcae', '#bccb92', '#2f8a55', '#0d4f42'],
     snow: ['#fffdf0', '#e5eed8', '#b5dccf', '#dce7cf'],
-    ink: '#0a3d3b', paper: '#fffdf0', word: '#0a3d3b', key: '#fff3c0', fill: '#8fd8d0', bounce: '#fff6d8', flakes: 0, wind: 0.1, dye: '#e2467a', cable: '#0c5a5c', cloud: 0.6,
+    ink: '#0a3d3b', paper: '#fffdf0', word: '#0a3d3b', key: '#fff3c0', fill: '#8fd8d0', bounce: '#fff6d8', flakes: 0, wind: 0.1, dye: '#e2467a', cable: '#0c5a5c', cloud: 0.6, fog: 1.2,
   },
 };
+
+const mix = (a, b, k) => a + (b - a) * k;
+
+/**
+ * A sky in bad weather, from 0, clear, to 1: grey inks, flat light, driving
+ * snow. Light stays light and dark stays dark, so lettering can still be read.
+ */
+export function stormy(sky, bad) {
+  if (!bad) return sky;
+  const grey = (much, dim) => (c) => { const v = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)); const l = 0.3 * v[0] + 0.59 * v[1] + 0.11 * v[2]; return `#${v.map((x, i) => Math.round(Math.min(255, mix(x, l * [0.84, 0.99, 1.2][i] * dim, much * bad))).toString(16).padStart(2, '0')).join('')}`; };
+  const [far, near] = [grey(0.9, sky.fog || 0.9), grey(0.7, 0.93)]; const all = (key, f) => ({ [key]: sky[key].map(f) });
+  return { ...sky, ...all('sky', far), ...all('peak', far), ...all('wood', near), ...all('snow', near), cable: near(sky.cable), sun: { ...sky.sun, glow: far(sky.sun.glow), color: far(sky.sun.color) }, flakes: mix(sky.flakes, 1, bad), wind: mix(sky.wind, 1.9, bad), cloud: mix(sky.cloud, 1.5, bad), stars: (sky.stars || 0) * (1 - bad) };
+}
 
 const inkGLSL = /* glsl */`
   float cut(float v, float at) { float w = fwidth(v) * 0.75 + 1e-4; return smoothstep(at - w, at + w, v); }
@@ -85,10 +98,10 @@ function packInk(renderer, img) {
 
 function inkMaterial(map, extra = {}) {
   return new ShaderMaterial({
-    uniforms: { map: { value: map }, zoom: { value: 1 }, evening: { value: 0 }, ink: { value: Array.from({ length: 5 }, () => new Color()) }, haze: { value: new Color() }, hazeAmt: { value: 0 } },
+    uniforms: { map: { value: map }, zoom: { value: 1 }, evening: { value: 0 }, ink: { value: Array.from({ length: 5 }, () => new Color()) }, haze: { value: new Color() }, hazeAmt: { value: 0 }, fog: { value: 0 } },
     vertexShader: 'uniform float zoom; varying vec2 vUv; void main(){ vUv = vec2((uv.x - 0.5) / zoom + 0.5, uv.y); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: /* glsl */`
-      uniform sampler2D map; uniform float evening; uniform vec3 ink[5]; uniform vec3 haze; uniform float hazeAmt; varying vec2 vUv;
+      uniform sampler2D map; uniform float evening; uniform vec3 ink[5]; uniform vec3 haze; uniform float hazeAmt, fog; varying vec2 vUv;
       ${inkGLSL}
       void main() {
         vec4 m = texture2D(map, vUv);
@@ -99,7 +112,7 @@ function inkMaterial(map, extra = {}) {
         vec3 snow = mix(mix(ink[2], ink[1], l1), ink[0], l2);
         vec3 dark = mix(ink[4], ink[3], l1);
         vec3 c = mix(snow, dark, cut(m.a, 0.5));
-        gl_FragColor = vec4(mix(c, haze, hazeAmt * (1.0 - smoothstep(0.0, 0.55, vUv.y))), a);
+        gl_FragColor = vec4(mix(c, haze, max(fog, hazeAmt * (1.0 - smoothstep(0.0, 0.55, vUv.y)))), a);
       }`,
     transparent: true, depthWrite: false, side: BackSide, ...extra,
   });
@@ -133,11 +146,11 @@ function skyMaterial() {
   return new ShaderMaterial({
     uniforms: {
       s: { value: Array.from({ length: 4 }, () => new Color()) }, sunDir: { value: new Vector3() }, sunCol: { value: new Color() },
-      glow: { value: new Color() }, sunSize: { value: 2 }, rings: { value: 3 }, stars: { value: 0 }, cloud: { value: 0.5 }, time: { value: 0 }, plain: { value: 0 },
+      glow: { value: new Color() }, sunSize: { value: 2 }, rings: { value: 3 }, stars: { value: 0 }, cloud: { value: 0.5 }, time: { value: 0 }, veil: { value: 0 },
     },
     vertexShader: 'varying vec3 d; void main(){ d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: /* glsl */`
-      uniform vec3 s[4]; uniform vec3 sunDir; uniform vec3 sunCol; uniform vec3 glow; uniform float sunSize, rings, stars, cloud, time, plain;
+      uniform vec3 s[4]; uniform vec3 sunDir; uniform vec3 sunCol; uniform vec3 glow; uniform float sunSize, rings, stars, cloud, time, veil;
       varying vec3 d;
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -157,7 +170,7 @@ function skyMaterial() {
           float k = float(i);
           if (k > rings) continue;
           float r = sunSize * (1.0 + k * 0.95 + k * k * 0.12);
-          c = mix(c, glow, (1.0 - cut(a, r)) * 0.20);
+          c = mix(c, glow, (1.0 - cut(a, r)) * 0.20 * (1.0 - veil));
         }
         if (stars > 0.0) {
           vec2 q = vec2(az, el) * 0.9; vec2 id = floor(q); float h = hash(id);
@@ -169,8 +182,8 @@ function skyMaterial() {
         // Long flat clouds.
         float band = vn(vec2(az * 0.045 + time * 0.006, el * 0.42)) * 0.6 + vn(vec2(az * 0.13 + time * 0.010, el * 1.1 + 4.0)) * 0.4;
         float edge = 0.86 - 0.17 * cloud * smoothstep(2.0, 9.0, el) * (1.0 - smoothstep(20.0, 34.0, el));
-        c = mix(c, mix(s[3], vec3(1.0), 0.25), cut(band, edge) * 0.55 * (1.0 - plain));
-        c = mix(sunCol, c, cut(a, sunSize));
+        c = mix(c, mix(s[3], vec3(1.0), 0.25), cut(band, edge) * 0.55);
+        c = mix(c, sunCol, (1.0 - cut(a, sunSize)) * (1.0 - veil));
         gl_FragColor = vec4(c, 1.0);
       }`,
     side: BackSide, depthWrite: false, depthTest: false,
@@ -280,21 +293,22 @@ function snowfall(count) {
   g.setAttribute('position', new Float32BufferAttribute(p, 3));
   g.setAttribute('rnd', new Float32BufferAttribute(r, 1));
   const m = new ShaderMaterial({
-    uniforms: { time: { value: 0 }, amount: { value: 0.3 }, wind: { value: 0.2 }, px: { value: 800 }, eye: { value: new Vector3() }, col: { value: new Color('#ffffff') } },
+    uniforms: { time: { value: 0 }, amount: { value: 0.3 }, wind: { value: 0.2 }, gust: { value: 0 }, px: { value: 800 }, eye: { value: new Vector3() }, col: { value: new Color('#ffffff') }, col2: { value: new Color('#93b9e8') } },
+    // In a gust the flakes turn into short dashes down the wind, some of them dark enough to show on the snow.
     vertexShader: /* glsl */`
-      attribute float rnd; uniform float time, amount, wind, px; uniform vec3 eye; varying float vA;
+      attribute float rnd; uniform float time, amount, wind, gust, px; uniform vec3 eye, col, col2; varying float vA; varying vec2 vW; varying vec3 vC;
       void main() {
-        vec3 box = vec3(16.0, 12.0, 20.0);
-        vec3 v = vec3(wind * (1.4 + rnd), -(0.55 + 0.5 * rnd), 0.25);
+        float near = 1.0 - 0.62 * gust; vec3 box = vec3(16.0, 12.0, 20.0) * near; // the same flakes closer by, so there are more of them to see
+        vec3 v = vec3(wind * (1.4 + rnd), -(0.55 + 0.5 * rnd) * (1.0 + gust), 0.25); vW = normalize(vec2(v.x, -v.y)); vC = mix(col, col2, step(fract(rnd * 17.0), 0.55 * step(0.01, gust)));
         vec3 p = position * box + v * time + vec3(sin(time * (0.5 + rnd) + rnd * 30.0) * 0.35, 0.0, cos(time * 0.4 + rnd * 20.0) * 0.2);
-        vec3 c = eye + vec3(0.0, 1.0, -9.0);
+        vec3 c = eye + vec3(0.0, 1.0, -9.0) * near;
         p = c + mod(p - c + box * 0.5, box) - box * 0.5;
         vec4 mv = viewMatrix * vec4(p, 1.0);
         gl_Position = projectionMatrix * mv;
-        gl_PointSize = min(px * (0.012 + 0.022 * rnd * rnd) / max(0.6, -mv.z), px * 0.03) * step(rnd * 0.98, amount);
+        gl_PointSize = min(px * (0.012 + 0.022 * rnd * rnd) / max(0.6, -mv.z), px * 0.03) * (1.0 + 0.9 * gust) * step(rnd * 0.98, amount);
         vA = smoothstep(0.5, 2.2, -mv.z);
       }`,
-    fragmentShader: 'uniform vec3 col; varying float vA; void main(){ float d = length(gl_PointCoord - 0.5); float w = fwidth(d); float a = 1.0 - smoothstep(0.46 - w, 0.46, d); if (a < 0.02) discard; gl_FragColor = vec4(col, a * vA * 0.95); }',
+    fragmentShader: 'uniform float gust; varying float vA; varying vec2 vW; varying vec3 vC; void main(){ vec2 q = gl_PointCoord - 0.5; float d = length(vec2(dot(q, vW), (q.x * vW.y - q.y * vW.x) * (1.0 + 2.6 * gust))); float w = fwidth(d); float a = 1.0 - smoothstep(0.46 - w, 0.46, d); if (a < 0.02) discard; gl_FragColor = vec4(vC, a * vA * 0.95); }',
     transparent: true, depthWrite: false,
   });
   const o = new Points(g, m);
@@ -423,7 +437,7 @@ export class World {
     this.focus = new Vector3();
     this.shade = new MeshBasicMaterial({ polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, side: DoubleSide });
     this.shadows = [];
-    this.time = 0;
+    this.time = 0; this.bad = 0;
     this.puffT = 9;
     this.setSky(sky);
   }
@@ -431,8 +445,14 @@ export class World {
   setSky(id) {
     if (!SKIES[id]) id = 'bluebird';
     if (this.skyId === id) return;
-    const k = SKIES[id];
-    this.skyId = id; this.palette = k;
+    this.skyId = id; this.lit = null; this.#paint();
+  }
+
+  /** Bad weather, from 0, clear, to 1; still: without the gusts. For between two shots: it does not fade. */
+  weather(bad, still = false) { if (bad !== this.bad) { this.bad = bad; this.still = still; this.#paint(); } }
+
+  #paint() {
+    const id = this.skyId; const { bad } = this; const k = this.palette = stormy(SKIES[id], bad);
     // Inks are written straight to the screen, so skip colour management.
     const raw = (c) => { const n = parseInt(c.slice(1), 16); return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; };
     const put = (u, list) => list.forEach((c, i) => u.value[i].fromArray(raw(c)));
@@ -441,13 +461,14 @@ export class World {
     const az = k.sun.az * RAD; const el = k.sun.el * RAD;
     q.sunDir.value.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el));
     q.sunCol.value.fromArray(raw(k.sun.color)); q.glow.value.fromArray(raw(k.sun.glow));
-    q.sunSize.value = k.sun.size; q.rings.value = k.sun.rings; q.stars.value = k.stars || 0; q.cloud.value = k.cloud;
+    q.sunSize.value = k.sun.size; q.rings.value = k.sun.rings; q.stars.value = k.stars || 0; q.cloud.value = k.cloud; q.veil.value = Math.min(1, bad * 1.6);
     for (const [m, list] of [[this.peak, k.peak], [this.wood, k.wood]]) {
       put(m.material.uniforms.ink, list);
       m.material.uniforms.evening.value = k.evening;
       m.material.uniforms.haze.value.fromArray(raw(k.sky[3]));
     }
-    this.peak.material.uniforms.hazeAmt.value = id === 'powderday' ? 0.75 : 0.32;
+    this.peak.material.uniforms.hazeAmt.value = mix(id === 'powderday' ? 0.75 : 0.32, 0.95, bad);
+    this.peak.material.uniforms.fog.value = 0.62 * bad; this.wood.material.uniforms.fog.value = 0.34 * bad;
     const g = this.snowMat.uniforms;
     put(g.ink, k.snow); g.dye.value.fromArray(raw(k.dye));
     g.pool.value = id === 'nightlaps' ? 1 : 0; g.dark.value.fromArray(raw(k.peak[2]));
@@ -456,16 +477,16 @@ export class World {
     this.sunVec = new Vector3(side * 0.62, k.evening ? 0.62 : 0.80, 0.30).normalize();
     g.sun.value.copy(this.sunVec);
     this.shade.color.set(k.snow[2]);
-    this.key.color.set(k.key); this.key.intensity = id === 'nightlaps' ? 2.1 : id === 'powderday' ? 1.5 : 2.3;
-    this.hemi.color.set(k.fill); this.hemi.groundColor.set(k.bounce); this.hemi.intensity = id === 'powderday' ? 1.25 : 0.72;
+    this.key.color.set(k.key); this.key.intensity = { nightlaps: 2.1, powderday: 1.5 }[id] || 2.3; this.key.intensity *= 1 - 0.4 * bad;
+    this.hemi.color.set(k.fill); this.hemi.groundColor.set(k.bounce); this.hemi.intensity = mix(id === 'powderday' ? 1.25 : 0.72, 1.25, bad);
     const f = this.flakes.material.uniforms;
-    f.amount.value = k.flakes; f.wind.value = k.wind;
+    f.amount.value = k.flakes; f.wind.value = this.still ? SKIES[id].wind : k.wind; f.gust.value = this.still ? 0 : bad; f.col2.value.fromArray(raw(k.snow[2]));
     this.flakes.visible = k.flakes > 0;
     f.col.value.fromArray(raw(id === 'powderday' ? '#ffffff' : k.paper));
     this.puff.material.uniforms.col.value.fromArray(raw(k.snow[0])); this.puff.material.uniforms.col2.value.fromArray(raw(k.snow[1]));
     this.lift.userData.tint(k.cable); this.field.material.color.set(k.snow[1]);
     this.kicker.userData.flag.color.set(k.dye); this.kicker.userData.pole.color.set(k.cable);
-    this.#environment();
+    if (this.lit === null || Math.abs(bad - this.lit) > 0.2 || (!bad && this.lit)) { this.lit = bad; this.#environment(); }
   }
 
   // Reflections for the board: the same sky, a snow floor and a hard sun.

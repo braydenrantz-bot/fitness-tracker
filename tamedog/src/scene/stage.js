@@ -286,6 +286,9 @@ export class Stage {
     if (instant) { this.t = duration + 3; this.replay.quiet = true; }
   }
 
+  /** Fill the rest of the poster at once. */
+  hurry() { if (this.replay) this.t = Math.max(this.t, this.replay.duration); }
+
   #clearGhosts() { this.ghosts.forEach((g) => this.scene.remove(g)); this.ghosts = []; }
 
   // The flight is laid out on the screen, so it fills any shape of frame, and

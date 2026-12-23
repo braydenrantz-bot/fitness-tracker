@@ -83,7 +83,10 @@ export class Sound {
     }
   }
 
-  /** Quiet mountain air behind the menus. */
+  /** Quiet mountain air behind the menus, and a good deal more of it in a storm: bad is 0 to 1. */
+  gale(bad) { this.bad = bad; if (this.air) this.air.g.gain.setTargetAtTime(this.#blow, this.ctx.currentTime, 1.2); }
+  get #blow() { return 0.11 + 0.17 * (this.bad || 0); }
+
   wind(on) {
     if (!on || !this.live) { if (this.air) { const { g, s } = this.air; const t = this.ctx.currentTime; g.gain.cancelScheduledValues(t); g.gain.setTargetAtTime(0, t, 0.3); s.forEach((x) => x.stop(t + 1.5)); this.air = null; } return; }
     if (this.air) return;
@@ -92,7 +95,7 @@ export class Sound {
       const s = c.createBufferSource(); s.buffer = this.noiseBuf; s.loop = true; s.playbackRate.value = 0.6; const b = c.createBiquadFilter(); b.type = 'bandpass'; b.frequency.value = f; b.Q.value = q; const a = c.createGain(); a.gain.value = v;
       const o = c.createOscillator(); o.frequency.value = r; const m = c.createGain(); m.gain.value = f * 0.4; o.connect(m); m.connect(b.frequency); s.connect(b); b.connect(a); a.connect(g); s.start(); o.start(); srcs.push(s, o);
     }
-    g.gain.setTargetAtTime(0.11, c.currentTime, 1.2);
+    g.gain.setTargetAtTime(this.#blow, c.currentTime, 1.2);
     this.air = { g, s: srcs };
   }
 }

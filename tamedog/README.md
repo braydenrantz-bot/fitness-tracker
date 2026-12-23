@@ -44,8 +44,10 @@ their motion sensors on an `https` page, so to throw you need an https host.
   the last jump pays half as much again. Send the finished lap to a friend as
   a link.
 - **Last Chair** ends after three bails, while easier trails close behind you.
+  When only double blacks are left a storm comes in, and every landing has to
+  be tidier than the last.
 - **S.N.O.W.** is a match-my-trick duel against the dog, or two people sharing
-  a phone.
+  a phone. After twenty jumps the same storm sees to it that somebody wins.
 
 There are 71 tricks in the book, eight grabs, switch riding, boards and skies to
 earn, and three new jobs a day. Everything stays on the device: no account, no

@@ -21,8 +21,10 @@ const round10 = (x) => Math.round(x / 10) * 10;
 /** Which trails are still open on this jump of Last Chair (0-based). */
 export const lowestOpen = (jump) => ORDER[Math.min(3, Math.floor(jump / 5))];
 export const isOpen = (id, jump) => ORDER.indexOf(rating(id)) >= ORDER.indexOf(lowestOpen(jump));
-/** With every trail closed the storm takes over: each landing has to be tidier than the last. */
-export const stormAt = (jump) => (jump < 15 ? 1 : Math.max(0.35, 0.955 ** (jump - 14)));
+/** What a storm leaves of the landing marks, n jumps into it: each landing has to be tidier than the last. */
+export const stormAt = (n) => (n < 1 ? 1 : Math.max(0.35, 0.955 ** n));
+/** How bad such a storm looks, up to 1. */
+export const inStorm = (left) => (left < 1 ? 0.5 + (0.5 * (1 - left)) / 0.65 : 0);
 
 /**
  * Score one throw against the ones before it.
@@ -58,8 +60,10 @@ export class Run {
   get left() { return this.mode === 'lap' ? MODES.lap.jumps - this.n : Infinity; }
   get money() { return this.mode === 'lap' && this.left === 1; }
   get lives() { return MODES.chair.bails - this.strikes; }
-  /** How tidy the next landing has to be: 1 is a clear day. */
-  get storm() { return this.mode === 'chair' ? stormAt(this.n) : 1; }
+  /** 1 on a clear day; once every trail is closed, what the storm leaves of the landing marks. */
+  get storm() { return this.mode === 'chair' ? stormAt(this.n - 14) : 1; }
+  /** How bad the weather looks, 0 to 1. */
+  get weather() { return this.storm < 1 ? inStorm(this.storm) : { green: 0.2, blue: 0.38 }[this.closed] || 0; }
   /** Rating closed off by the storm, or null while everything is open. */
   get closed() { if (this.mode !== 'chair') return null; const i = ORDER.indexOf(lowestOpen(this.n)); return i ? ORDER[i - 1] : null; }
 

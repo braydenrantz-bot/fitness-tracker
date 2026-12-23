@@ -2,9 +2,10 @@
 // letter. Four letters and you walk home.
 
 import { ALL_IDS, basePoints, rating } from '../core/tricks.js';
+import { inStorm, stormAt } from './rules.js';
 
 export const LETTERS = 'SNOW';
-export const STORM_ON = 20; // jumps into a game, a missed set starts to cost a letter too, so every game ends
+export const STORM_ON = 20; // jumps into a game a storm comes in: marks shrink and a missed set costs a letter too, so every game ends
 
 // up and down: how much a dog's form changes after losing and after winning. In
 // the long run you beat him down / (up + down) of the time, whoever you are.
@@ -28,11 +29,14 @@ export class Snow {
 
   get player() { return this.players[this.turn]; }
   get other() { return this.players[1 - this.turn]; }
-  get storm() { return this.log.length >= STORM_ON; }
+  /** 1 on a clear day; in a storm, what is left of the landing marks. */
+  get storm() { return stormAt(this.log.length - STORM_ON + 1); }
+  /** How bad the weather looks, 0 to 1. */
+  get weather() { return inStorm(this.storm); }
 
   /** jump: { id, landing | bail, grab, switched }. Returns what happened. */
   play(jump) {
-    const who = this.turn; const landed = !jump.bail; const storm = this.storm;
+    const who = this.turn; const landed = !jump.bail; const storm = this.storm < 1;
     const out = { who, phase: this.phase, landed, id: jump.id };
     if (this.phase === 'set') {
       if (!landed) { out.kind = 'missed-set'; this.#pass(1 - who); }
@@ -48,7 +52,7 @@ export class Snow {
       if (!this.over) { this.phase = 'set'; this.turn = this.setter; this.target = null; }
     }
     out.over = this.over;
-    this.log.push(out); out.stormy = !storm && this.storm; // this jump brought it in
+    this.log.push(out); out.stormy = !storm && this.storm < 1; // this jump brought it in
     return out;
   }
 
@@ -57,8 +61,9 @@ export class Snow {
   #pass(next) { this.setter = next; this.turn = next; this.phase = 'set'; this.target = null; }
 }
 
-// Shift a chance by a dog's form: 0 leaves it alone.
-const shift = (p, form) => 1 / (1 + ((1 - p) / p) * Math.exp(-form));
+// A dog's chance p, by his form (0 leaves it alone) and by the storm, which
+// costs a good dog less than a bad one. The same goes for riders.
+const chance = (p, form, storm) => 1 - (1 - 1 / (1 + ((1 - p) / p) * Math.exp(-form))) ** storm;
 
 /** The dog's form after a game. He learns from the riders he meets. */
 export const formAfter = (level, form, beaten) => Math.max(-4, Math.min(4, (form || 0) + (beaten ? DOGS[level].up : -DOGS[level].down)));
@@ -67,7 +72,7 @@ export const formAfter = (level, form, beaten) => Math.max(-4, Math.min(4, (form
 export function dogThrow(game, level, { rnd = Math.random, form = 0 } = {}) {
   const d = DOGS[level];
   if (game.phase === 'match') {
-    const id = game.target.id; const ok = rnd() < shift(d.match[rating(id)], form);
+    const id = game.target.id; const ok = rnd() < chance(d.match[rating(id)], form, game.storm);
     return ok ? { id, landing: rnd() < 0.4 ? 'stomped' : 'clean' } : { id, bail: rnd() < 0.5 ? 'edge' : 'scorpion' };
   }
   const pool = ALL_IDS.filter((id) => id !== 'air' && d.set.includes(rating(id)) && !game.used.includes(id) && basePoints(id) < 3000);
@@ -75,7 +80,7 @@ export function dogThrow(game, level, { rnd = Math.random, form = 0 } = {}) {
   pool.sort((a, b) => basePoints(a) - basePoints(b));
   const heat = Math.max(0.15, Math.min(1, 0.45 + game.log.length * 0.05 + form * 0.1));
   const id = pool[Math.floor(rnd() * pool.length * heat)] || pool[0] || 'spin-bs-360';
-  return rnd() < shift(d.lands, form) ? { id, landing: rnd() < 0.5 ? 'stomped' : 'clean' } : { id, bail: rnd() < 0.5 ? 'edge' : 'scorpion' };
+  return rnd() < chance(d.lands, form, game.storm) ? { id, landing: rnd() < 0.5 ? 'stomped' : 'clean' } : { id, bail: rnd() < 0.5 ? 'edge' : 'scorpion' };
 }
 
 const pick = (list, rnd = Math.random) => list[Math.floor(rnd() * list.length)];

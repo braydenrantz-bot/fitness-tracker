@@ -63,8 +63,9 @@ const toss = (p, dir, deg, o) => p.evaluate(([a, d, o]) => window.phone.toss(a, 
 // Swipe the way the game shows for a trick and tap on its mark, with real
 // pointers and a clock held by hand. over: degrees past the mark; spot: tap on
 // the name of a grab; aim: as if the game had asked for this one; ms: how long
-// the swipe takes, if not as long as the game says.
-async function flick(p, id, { over = 0, spot = null, aim = false, ms = null, land = true } = {}) {
+// the swipe takes, if not as long as the game says; see: false comes back with
+// the landing, before the poster.
+async function flick(p, id, { over = 0, spot = null, aim = false, ms = null, land = true, see = true } = {}) {
   await phase(p, 'ready');
   const s = await p.evaluate(async ([id, aim]) => {
     const { strokeFor } = await import('./src/input/flick.js'); const { parseId } = await import('./src/core/tricks.js'); const c = window.tamedog.screen; const i = c.input; const t = parseId(id); const s = strokeFor(id, i);
@@ -77,8 +78,16 @@ async function flick(p, id, { over = 0, spot = null, aim = false, ms = null, lan
     const { levels, grabPoints, isMark } = await import('./src/input/flick.js'); const { parseId } = await import('./src/core/tricks.js'); const i = window.tamedog.screen.input; const f = i.flight; const l = levels(f).find((x) => isMark(x, parseId(id))); if (!l) throw new Error(`this swipe never comes to ${id}: ${levels(f).map((x) => x.deg)}`);
     window.__t = i.t0 + l.t + 0.03 + over / (l.rate || Math.max(Math.abs(f.flip), Math.abs(f.spin))); return spot ? grabPoints(i.rig, i)[spot] : [i.rig.w / 2, i.rig.h * 0.47];
   }, [id, over, spot]);
-  await p.mouse.click(...tap); return poster(p);
+  await p.mouse.click(...tap); return see ? poster(p) : null;
 }
+// A swipe through the middle of the board from where the screen is, whatever it is showing.
+async function swipe(p) {
+  const { width: w, height: h } = p.viewportSize(); const x = (k) => w / 2 + (0.5 - k) * Math.min(w, h * 0.62) * 0.62; await p.evaluate(() => { window.__t += 0.3; }); await p.mouse.move(x(0), h * 0.6); await p.mouse.down();
+  for (let i = 1; i <= 6; i++) { await p.evaluate(() => { window.__t += 0.02; }); await p.mouse.move(x(i / 6), h * 0.6); } await p.mouse.up();
+}
+// Timers twenty times as slow: what still happens at once does not wait for one, however busy this computer is.
+const slowly = (p) => p.evaluate(() => { const f = window.setTimeout; window.setTimeout = (g, ms, ...a) => f(g, ms * 20, ...a); });
+const now = (p) => p.evaluate(() => { const c = window.tamedog.screen; return { phase: c.phase, n: c.run?.n ?? c.game?.log.length }; });
 const beat = (p, id) => (id ? flick(p, id, { aim: true }) : flick(p, 'back1', { over: 180 })); // the trick to perfection, or a crash
 const rideOn = async (p) => { await phase(p, 'shown'); await p.waitForTimeout(450); await p.mouse.click(p.viewportSize().width / 2, p.viewportSize().height * 0.42); };
 
@@ -300,6 +309,35 @@ test('the first lessons, played in real time: a flip, a double, a spin, and on t
 test('a swipe on the poster goes straight into the next jump', async () => {
   const p = await open({ store: READY }); await button(p, /Park Lap/).click(); assert.equal(await flick(p, 'back1'), 'Backflip'); await p.waitForTimeout(450); const move = async (x) => { await p.evaluate(() => { window.__t += 0.02; }); await p.mouse.move(x, 420); };
   await p.mouse.move(760, 420); await p.mouse.down(); for (const x of [720, 680, 640, 600, 560, 520]) await move(x); await p.mouse.up(); await phase(p, 'air'); assert.equal(await p.evaluate(() => window.tamedog.screen.run.n), 1); await p.done();
+});
+
+test('no need to wait for the poster: a tap brings it up at once, and a swipe goes on through it', async () => {
+  const p = await open({ store: READY }); await button(p, /Park Lap/).click(); await slowly(p); await flick(p, 'back1', { see: false }); assert.deepEqual(await now(p), { phase: 'verdict', n: 0 });
+  await p.evaluate(() => { window.__t += 0.3; }); await p.mouse.click(640, 300); assert.deepEqual(await now(p), { phase: 'shown', n: 1 }, 'it is up'); await p.waitForTimeout(500); assert.deepEqual(await now(p), { phase: 'shown', n: 1 }, 'and one tap does no more than that');
+  await rideOn(p); await flick(p, 'front1', { see: false }); await swipe(p); await phase(p, 'air'); assert.equal((await now(p)).n, 2, 'the jump counts'); await p.evaluate(() => { window.__t += 0.8; }); await p.keyboard.press('Space'); assert.equal((await now(p)).phase, 'verdict'); await p.waitForTimeout(300); await p.keyboard.press('Space'); assert.deepEqual(await now(p), { phase: 'shown', n: 3 }, 'the space bar does it too'); await p.done();
+});
+
+test('the dog can be hurried too, but what he sets has to be seen', async () => {
+  const p = await open({ store: READY }); await button(p, /S\.N\.O\.W/).click(); await button(p, /Puppy/).click(); await phase(p, 'ready'); await p.evaluate(() => { Math.random = () => 0; }); // lands everything
+  await beat(p, null); await slowly(p); await rideOn(p); await phase(p, 'poster');
+  const seen = await p.evaluate(() => { const c = window.tamedog.screen; const fire = (n, x) => c.surface.dispatchEvent(new PointerEvent(n, { clientX: x, clientY: 430, pointerId: 7, bubbles: true })); fire('pointerdown', 640); fire('pointerup', 640); const up = [c.phase, c.game.log.length]; window.__t += 0.3; fire('pointerdown', 760); for (const x of [720, 680, 640, 600, 560, 520]) { window.__t += 0.02; fire('pointermove', x); } fire('pointerup', 520); return [...up, c.phase]; });
+  assert.deepEqual(seen, ['shown', 2, 'shown'], 'his jump at once, but a swipe is too soon to know what to match');
+  await p.waitForTimeout(550); await swipe(p); await phase(p, 'air'); assert.equal(await p.evaluate(() => window.tamedog.screen.game.phase), 'match'); await p.done();
+});
+
+test('the tap that closes a poster does not also take the phone from the next rider', async () => {
+  const p = await open({ device: 'Pixel 7', store: READY }); await button(p, /S\.N\.O\.W/).click(); await button(p, /friend/).click(); await button(p, 'Start').click(); await phase(p, 'ready'); await beat(p, 'back1'); await rideOn(p);
+  const b = await button(p, 'I am Rider 2').boundingBox(); const at = [b.x + b.width / 2, b.y + b.height / 2]; await p.waitForTimeout(400); await p.touchscreen.tap(...at); await phase(p, 'ready');
+  await beat(p, null); await p.waitForTimeout(450); await p.touchscreen.tap(...at); await p.touchscreen.tap(...at); await p.waitForTimeout(100); assert.ok(await button(p, 'I am Rider 1').isVisible(), 'the card is still there'); await p.waitForTimeout(400); await p.touchscreen.tap(...at); await phase(p, 'ready'); await p.done();
+});
+
+test('a storm can be seen coming, and its sign takes over from the message', async () => {
+  const p = await open({ store: READY }); const bad = () => p.evaluate(() => window.tamedog.stage.world.bad); await button(p, /Last Chair/).click(); await phase(p, 'ready');
+  await p.evaluate(() => { for (const id of ['back1', 'front1', 'wild1', 'tame1']) window.tamedog.screen.run.add({ id, landing: 'clean', grab: null, switched: false }); }); await flick(p, 'back2'); await p.getByText('Storm is coming in. Green trails are closed.').waitFor(); assert.equal(await bad(), 0, 'not in the middle of a shot');
+  await rideOn(p); await phase(p, 'ready'); assert.equal(await p.locator('.toast').count(), 0, 'said once'); assert.match(await p.locator('.ask').innerText(), /Green trails are closed/); assert.ok(await bad() > 0.1);
+  await p.locator('.quit').click(); await p.locator('.card.mid .btn.quiet').click(); await p.locator('.home').waitFor(); assert.equal(await bad(), 0, 'the lodge has its own weather');
+  await button(p, /S\.N\.O\.W/).click(); await button(p, /friend/).click(); await button(p, 'Start').click(); await phase(p, 'ready'); await p.evaluate(() => { for (let i = 0; i < 20; i++) window.tamedog.screen.game.play({ id: 'wild1', bail: 'edge' }); });
+  await flick(p, 'back1'); await rideOn(p); await p.waitForTimeout(400); await button(p, 'I am Rider 2').click(); await phase(p, 'ready'); const s = await p.evaluate(() => { const c = window.tamedog.screen; return [c.game.storm, c.input.storm]; }); assert.ok(s[0] < 1 && s[0] === s[1], s.join()); assert.match(await p.locator('.ask').innerText(), /Match it: Backflip\s+Landing marks down to 9\d%/); assert.ok(await bad() > 0.5); await p.done();
 });
 
 test('any poster can be kept, not only the last one', async () => {

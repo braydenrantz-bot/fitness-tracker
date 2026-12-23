@@ -5,6 +5,7 @@ import { DOGS, Snow, dogLine, dogThrow, formAfter, STORM_ON } from '../src/game/
 import { QUESTS, dayKey, dealQuests, feedPass, passFor } from '../src/game/quests.js';
 import { cleanName, decodeLine, encodeLine } from '../src/game/line.js';
 import { ALL_IDS, basePoints, rating, trickName } from '../src/core/tricks.js';
+import { SKIES, stormy } from '../src/scene/world.js';
 import { mulberry } from '../src/core/sim.js';
 
 const J = (id, o = {}) => ({ id, landing: 'clean', ...o });
@@ -53,9 +54,11 @@ test('Last Chair closes trails as the storm comes in, so every run ends', () => 
   assert.equal(n, 8, 'five open jumps, then three strikes for riding a closed trail');
 });
 
-test('once every trail is closed the storm asks for tidier and tidier landings', () => {
-  for (let n = 0; n < 15; n++) assert.equal(stormAt(n), 1); let was = 1; for (let n = 15; n < 80; n++) { const s = stormAt(n); assert.ok(s <= was && s >= 0.35, String(n)); was = s; } assert.equal(was, 0.35);
-  const r = new Run('chair'); assert.equal(r.storm, 1); while (r.n < 20) r.add(J(['back3', 'front3', 'wild3', 'tame3'][r.n % 4])); assert.ok(r.storm < 0.8); assert.equal(r.over, false); assert.equal(new Run('lap').storm, 1);
+test('once every trail is closed the storm asks for tidier and tidier landings, and looks it', () => {
+  assert.equal(stormAt(0), 1); let was = 1; for (let n = 1; n < 80; n++) { const s = stormAt(n); assert.ok(s <= was && s >= 0.35, String(n)); was = s; } assert.equal(was, 0.35);
+  const r = new Run('chair'); let looks = 0; assert.deepEqual([r.storm, r.weather], [1, 0]);
+  while (r.n < 45) { r.add(J(['back3', 'front3', 'wild3', 'tame3'][r.n % 4])); assert.equal(r.storm < 1, r.n >= 15, `jump ${r.n + 1}`); assert.ok(r.weather >= looks && r.weather <= 1, 'it only gets worse'); looks = r.weather; }
+  assert.equal(r.over, false); assert.ok(looks > 0.99); assert.deepEqual([new Run('lap').storm, new Run('lap').weather], [1, 0]);
 });
 
 test('grades rise with the total, and flicking and throwing each have their own', () => {
@@ -70,6 +73,12 @@ test('variety beats one trick done over and over, and a run never pays a fortune
   const top = run(['back3', 'front3', 'wild3', 'tame3', 'cork-bs-1080', 'cork-fs-1080', 'back2', 'front3'], { grab: ['truck'] }); assert.ok(top.flakes > easy.flakes && top.flakes < 60, `${easy.flakes} and ${top.flakes} flakes`); assert.equal(new Run('lap').flakes, 0);
 });
 
+test('lettering can be read under every sky, whatever the weather', () => {
+  const light = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => { const v = parseInt(hex.slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; }; const contrast = (a, b) => { const [x, y] = [light(a), light(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+  for (const [id, sky] of Object.entries(SKIES)) { assert.equal(stormy(sky, 0), sky, 'a clear day is left alone');
+    for (let bad = 0; bad <= 1; bad += 0.05) { const p = stormy(sky, bad); const at = `${id} at ${bad.toFixed(2)}`; assert.ok(Math.max(contrast(p.ink, p.sky[1]), contrast(p.paper, p.sky[1])) >= 4.5, `the score, ${at}`); assert.ok(contrast(p.ink, p.snow[0]) >= 7, `the trick's name, ${at}`); for (const c of [...p.sky, ...p.peak, ...p.wood, ...p.snow, p.sun.color, p.sun.glow, p.cable]) assert.match(c, /^#[0-9a-f]{6}$/, at); } }
+});
+
 test('S.N.O.W.: set, match, letters, passing the snow, and an end', () => {
   const g = new Snow([{ name: 'A' }, { name: 'B' }]);
   assert.equal(g.play(J('back1')).kind, 'set'); assert.equal(g.turn, 1);
@@ -82,12 +91,24 @@ test('S.N.O.W.: set, match, letters, passing the snow, and an end', () => {
 
 test('S.N.O.W.: a long game brings a storm in, and then a missed set costs a letter too', () => {
   const g = new Snow([{ name: 'A' }, { name: 'B' }]); const miss = () => g.play({ id: 'wild1', bail: 'edge' }); const seen = [];
-  for (let i = 0; i < STORM_ON; i++) { assert.equal(g.storm, false); const o = miss(); assert.equal(o.kind, 'missed-set'); assert.equal(o.letter, undefined); seen.push(!!o.stormy); }
-  assert.deepEqual([seen.filter(Boolean).length, seen.at(-1)], [1, true], 'the jump that brings it in says so, once'); assert.equal(g.storm, true);
-  let n = 0; while (!g.over) { const who = g.turn; const o = miss(); n++; assert.equal(o.kind, 'missed-set'); assert.equal(o.letter, 'SNOW'[g.players[who].letters - 1]); assert.equal(o.stormy, false); }
+  for (let i = 0; i < STORM_ON; i++) { assert.deepEqual([g.storm, g.weather], [1, 0]); const o = miss(); assert.equal(o.kind, 'missed-set'); assert.equal(o.letter, undefined); seen.push(!!o.stormy); }
+  assert.deepEqual([seen.filter(Boolean).length, seen.at(-1)], [1, true], 'the jump that brings it in says so, once');
+  let n = 0; let was = 1; while (!g.over) { assert.ok(g.storm < was && g.weather >= 0.5, 'and the marks shrink with every jump'); was = g.storm; const who = g.turn; const o = miss(); n++; assert.equal(o.kind, 'missed-set'); assert.equal(o.letter, 'SNOW'[g.players[who].letters - 1]); assert.equal(o.stormy, false); }
   assert.equal(n, 7); assert.equal(g.winner, 1, 'whoever missed first is out first');
   const h = new Snow([{ name: 'A' }, { name: 'B' }]); for (let i = 0; i < STORM_ON; i++) h.play({ id: 'wild1', bail: 'edge' });
   assert.equal(h.play(J('back1')).letter, undefined, 'a set that lands costs nothing'); assert.equal(h.play(J('back1')).kind, 'matched'); assert.equal(h.play(J('back1')).letter, 'S', 'the same trick again does'); assert.equal(h.turn, 1);
+});
+
+// What a storm leaves of a rider's chance: the marks are narrower, and a sure hand feels it least.
+const inWind = (p, storm) => 1 - (1 - p) ** storm;
+
+test('S.N.O.W. ends between two riders who hardly ever miss', () => {
+  for (const p of [0.9, 0.97, 0.995]) {
+    const rnd = mulberry(5); const long = []; for (let k = 0; k < 300; k++) {
+      const g = new Snow([{ name: 'A' }, { name: 'B' }]); while (!g.over) { assert.ok(g.log.length < 250, 'and not next week'); const want = g.phase === 'match' ? g.target.id : ALL_IDS.filter((i) => i !== 'air' && !g.used.includes(i))[0] || 'back1'; g.play(rnd() < inWind(p, g.storm) ? J(want) : { id: want, bail: 'edge' }); } long.push(g.log.length);
+    }
+    long.sort((a, b) => a - b); assert.ok(long[150] < 90, `with ${p} a middling game takes ${long[150]} jumps`);
+  }
 });
 
 test('every dog plays a whole game, and harder dogs win more', () => {
@@ -97,7 +118,7 @@ test('every dog plays a whole game, and harder dogs win more', () => {
     for (let k = 0; k < N; k++) {
       const g = new Snow([{ name: 'You' }, { name: 'Dog', dog: true }]); let n = 0;
       while (!g.over) {
-        const j = g.turn === 1 ? dogThrow(g, level, { rnd }) : (() => { const want = g.phase === 'match' ? g.target.id : ALL_IDS.filter((i) => ['green', 'blue', 'black'].includes(rating(i)) && i !== 'air' && !g.used.includes(i))[Math.floor(rnd() * 12)]; const p = { green: 0.9, blue: 0.75, black: 0.5, double: 0.2 }[rating(want)]; return rnd() < p ? J(want) : { id: want, bail: 'edge' }; })();
+        const j = g.turn === 1 ? dogThrow(g, level, { rnd }) : (() => { const want = g.phase === 'match' ? g.target.id : ALL_IDS.filter((i) => ['green', 'blue', 'black'].includes(rating(i)) && i !== 'air' && !g.used.includes(i))[Math.floor(rnd() * 12)]; const p = { green: 0.9, blue: 0.75, black: 0.5, double: 0.2 }[rating(want)]; return rnd() < inWind(p, g.storm) ? J(want) : { id: want, bail: 'edge' }; })();
         const o = g.play(j); assert.ok(dogLine(o, 1, rnd).length > 0); assert.ok(++n < 400, 'game never ended');
       }
       wins += g.winner === 1;
@@ -116,7 +137,7 @@ test('a dog learns from the riders he meets, so he stays beatable and stays wort
     const rnd = mulberry(11); let form = 0; let wins = 0; const N = 600; const own = ALL_IDS.filter((id) => id !== 'air' && SETS[who].includes(rating(id)));
     for (let k = 0; k < N + 40; k++) {
       const g = new Snow([{ name: 'You' }, { name: 'Dog', dog: true }]); let n = 0;
-      while (!g.over && n++ < 400) { if (g.turn === 1) { g.play(dogThrow(g, level, { rnd, form })); continue; } const fresh = own.filter((id) => !g.used.includes(id)); const want = g.phase === 'match' ? g.target.id : fresh[Math.floor(rnd() * fresh.length)] || own[0]; g.play(rnd() < lands[rating(want)] ? J(want) : { id: want, bail: 'edge' }); }
+      while (!g.over && n++ < 400) { if (g.turn === 1) { g.play(dogThrow(g, level, { rnd, form })); continue; } const fresh = own.filter((id) => !g.used.includes(id)); const want = g.phase === 'match' ? g.target.id : fresh[Math.floor(rnd() * fresh.length)] || own[0]; g.play(rnd() < inWind(lands[rating(want)], g.storm) ? J(want) : { id: want, bail: 'edge' }); }
       assert.ok(g.over, 'a game always ends'); const won = g.winner === 0; form = formAfter(level, form, won); if (k >= 40) wins += won;
     }
     // A puppy can only grow up so much, so an expert may beat him more often than planned.

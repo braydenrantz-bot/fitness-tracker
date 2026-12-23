@@ -62,16 +62,18 @@ class Controller {
       allow: (f) => this.#allow(f),
       weak: (f) => { if (!f) this.#hint('Swipe harder, all the way across.'); this.#undrag(); },
       lost: () => this.#undrag(),
-      skip: () => { if (!this.over && performance.now() - this.shownAt > 200) this.#advance(); },
+      // A swipe goes from the last poster straight into the next jump, but a trick to be matched has to be seen first.
+      skip: () => { if (!this.over && (this.game?.phase !== 'match' || this.game.player.dog || performance.now() - this.shownAt > 500)) this.#advance(); },
+      hurry: () => { this.hurried = true; this.#hurry(); },
       launch: (f) => this.#launch(f), land: (j) => this.#land(j),
       hand: () => this.#hint('That one never left your hand. Let go of it!'), regrip: () => app.turnRound(!app.rig.flip),
     };
     this.input = control === 'throw' ? new ThrowInput({ rig: app.rig, on }) : new FlickInput({ rig: app.rig, surface: this.surface, on });
-    // A tap closes the poster: a whole one, begun after the poster was up.
-    this.surface.addEventListener('pointerdown', () => { this.pressed = performance.now(); });
+    // A tap closes the poster: a whole one, begun after the poster was up. One that brought it up has done its work.
+    this.surface.addEventListener('pointerdown', () => { this.pressed = this.hurried ? 0 : performance.now(); this.hurried = false; });
     const close = () => { if (this.phase === 'shown' && performance.now() - this.shownAt > 380) this.#advance(); };
     this.surface.addEventListener('click', () => { if (this.pressed > this.shownAt) close(); });
-    this.surface.addEventListener('keydown', (e) => { if (this.phase === 'shown' && (e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); e.stopPropagation(); close(); } }); // or the same press would start the next jump
+    this.surface.addEventListener('keydown', (e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat && ['verdict', 'poster', 'shown'].includes(this.phase)) { e.preventDefault(); e.stopPropagation(); if (this.phase === 'shown') close(); else if (control === 'flick' && performance.now() - this.landedAt > 250) this.#hurry(); } }); // stopped here, or the same press would start the next jump
     this.el.addEventListener('keydown', (e) => { if (e.key === 'Escape' && control === 'flick') { if (this.asking) this.asking(); else this.#leave(); } });
   }
 
@@ -162,6 +164,7 @@ class Controller {
   #stance() { return this.game?.player.stance || this.app.d.stance; }
   get #rider() { return { stance: this.stance, switched: this.switched }; }
   get #grabs() { const { d } = this.app; return d.grabs && (this.control === 'throw' || d.stats.landed >= GRABS_AFTER); }
+  get #storm() { return (this.run || this.game)?.storm ?? 1; }
   get #want() { return this.game?.phase === 'match' ? this.game.target.id : this.free ? this.target : null; }
   get #step() { return this.lesson ? this.plan[Math.min(this.at, this.plan.length - 1)] : null; }
 
@@ -173,17 +176,23 @@ class Controller {
 
   // The board at the top of the run-in, dressed for whoever is up.
   #setOut(phase) {
-    const { app } = this; const { stage } = app; this.phase = phase; this.card = null; this.prompt = null; this.guide = null; this.naming = null; this.stance = this.#stance();
+    const { app } = this; const { stage } = app; this.#weather(); this.news?.remove(); this.news = null; this.phase = phase; this.card = null; this.prompt = null; this.guide = null; this.naming = null; this.stance = this.#stance();
     stage.setStance(this.stance); if (this.game) app.wear(this.game.player.board || app.d.board);
     this.el.classList.remove('on-dog'); this.el.classList.add('deck'); stage.switched = this.switched; stage.deck(); this.#paintHud();
   }
+
+  // The weather only turns between two shots.
+  #weather() { this.app.weather((this.run || this.game)?.weather ?? 0); }
+
+  /** Something has changed for the jumps to come. The label over the next one says it too, and takes the place of this. */
+  #tell(text) { this.after(1500, () => { this.app.sound.play('close'); this.news = this.app.toast(text, 'flake'); }); }
 
   #ready() {
     const { app } = this; this.#setOut('ready'); const want = this.#want; const o = this.#rider; const thrown = this.control === 'throw';
     this.#askFor(); const [title, line] = this.#words(want, o);
     this.prompt = h('div.prompt', h('b', title), h('span', line), raw(thrown ? THROW_AID : strokeIcon(want && strokeFor(want, o))));
     this.layer.replaceChildren(this.#stanceChip(), this.prompt); this.layout();
-    this.input.arm({ ...o, grabs: this.#grabs, aim: want ? parseId(want) : null, storm: this.run?.storm ?? 1 });
+    this.input.arm({ ...o, grabs: this.#grabs, aim: want ? parseId(want) : null, storm: this.#storm });
     if (want) this.#showOff(want);
   }
 
@@ -204,11 +213,12 @@ class Controller {
       b.addEventListener('click', (e) => { if (this.phase !== 'ready') return; this.skipped.push(want); this.guided = true; this.target = nextTrick(this.app.d.tricks, this.skipped.slice(-12)); this.#ready(); if (!e.detail) this.ask.querySelector('button')?.focus(); });
       return b;
     }
-    if (this.game && want) return chip(raw(SIGNS[rating(want)]), h('span', `Match it: ${trickName(want)}`));
-    if (this.game?.storm) return chip(icon('flake', 20), h('span', 'Storm: a missed set is a letter too'));
+    const marks = this.#storm < 1 && [h('br'), this.control === 'throw' ? 'Every catch has to be flatter' : `Landing marks down to ${Math.round(100 * this.#storm)}%`];
+    if (this.game && want) return chip(raw(SIGNS[rating(want)]), h('span', `Match it: ${trickName(want)}`, marks));
+    if (this.game && marks) return chip(icon('flake', 20), h('span', 'A missed set is a letter too', marks));
     const them = this.rival?.jumps[r?.n]; const theirs = them && `${this.rival.name || 'They'}: ${them.bail ? 'bailed here' : `${trickName(them.id, them.switched)}, ${num(them.points)}`}`;
     if (r?.money) return chip(icon('flake', 20), h('span', theirs ? [`Money booter: points ×${MONEY_MULT}`, h('br'), theirs] : `Last jump: the money booter. Points ×${MONEY_MULT}.`));
-    if (r?.closed) return chip(raw(SIGNS[r.closed === 'black' ? 'double' : r.closed]), h('span', r.storm < 1 ? ['Double blacks only, in a storm', h('br'), `Landing marks down to ${Math.round(100 * r.storm)}%`] : { green: 'Green trails are closed', blue: 'Green and blue trails are closed', black: 'Only double blacks are open' }[r.closed]));
+    if (r?.closed) return chip(raw(SIGNS[r.closed === 'black' ? 'double' : r.closed]), h('span', marks ? ['Double blacks only, in a storm', marks] : { green: 'Green trails are closed', blue: 'Green and blue trails are closed', black: 'Only double blacks are open' }[r.closed]));
     return theirs ? chip(h('span', theirs)) : null;
   }
 
@@ -279,7 +289,7 @@ class Controller {
       // The phone itself has turned round: keep the poster the right way up for the player.
       this.switched = jump.res.endsSwitched; app.turnRound(this.switched); this.#replay(jump); return;
     }
-    this.phase = 'verdict'; const what = jump.bail ? 'bail' : jump.landing;
+    this.phase = 'verdict'; this.landedAt = performance.now(); const what = jump.bail ? 'bail' : jump.landing;
     this.gauge.stop(jump.dropped ? this.flight.T + LATE : jump.t, what, (BAILS[jump.bail] || LANDINGS[jump.landing]).name, timing(jump));
     app.stage.touchdown(what); app.sound.play(what); app.haptics.play(what);
     this.after(HOLD * 1000, () => this.#replay(jump));
@@ -289,7 +299,15 @@ class Controller {
 
   #replay(jump) {
     this.#showPoster(this.#lines(this.input.settle(jump)), jump.path, { bail: !!jump.bail, switched: jump.opts.switched });
-    this.after(REPLAY[this.control] * 1000, () => { const done = this.input.settle(jump); this.#reveal({ id: jump.res.id, landing: done.landing, bail: done.bail || null, grab: done.grab, switched: jump.opts.switched, res: jump.res }); });
+    this.#then(() => { const done = this.input.settle(jump); this.#reveal({ id: jump.res.id, landing: done.landing, bail: done.bail || null, grab: done.grab, switched: jump.opts.switched, res: jump.res }); });
+  }
+
+  /** What follows once the poster has filled up, or when a touch asks for it. */
+  #then(f) { this.pending = f; this.after(REPLAY[this.control] * 1000, f); }
+
+  #hurry() {
+    if (this.phase === 'verdict') { this.#clear(); this.#replay(this.jump); }
+    if (this.phase === 'poster') { this.#clear(); this.app.stage.hurry(); this.pending(); }
   }
 
   #showPoster(lines, path, o) {
@@ -337,8 +355,8 @@ class Controller {
     // Riding backwards needs a word the first time.
     let hold = out.hold || (flicked ? 5200 : 3600); if (!this.game && !j.bail && this.switched && !app.d.seen.switch) { app.d.seen.switch = true; app.store.save(); hold = 6500; this.#dogSays(flicked ? 'You landed tail first. That is riding switch, and it pays 20% more.' : 'I turned the picture round, because you are riding switch now. It pays 20% more.', 'stoked'); }
     this.phase = 'shown'; this.shownAt = performance.now(); if (!j.bail) this.layer.append(this.#shareButton({ ...j, points: out.points ?? basePoints(j.id) }));
-    if (!out.over && this.control === 'throw' && !(this.game && (this.game.player.dog || this.handoff))) { const want = this.#want; this.input.arm({ stance: this.#stance(), switched: this.switched, grabs: this.#grabs, aim: want && parseId(want), storm: this.run?.storm ?? 1 }); } else if (flicked && !out.over) this.input.rest(); else this.input.disarm();
-    if (this.control === 'flick') this.after(700, () => { if (this.phase === 'shown') this.layer.append(h('div.hintline', out.over ? (this.lesson ? 'Tap to go on' : 'Tap for the results') : this.lesson ? (out.again ? 'Tap to try that again' : 'Tap for the next one') : isDog ? 'Tap for your turn' : 'Tap or swipe to ride on')); });
+    if (!out.over && this.control === 'throw' && !(this.game && (this.game.player.dog || this.handoff))) { const want = this.#want; this.input.arm({ stance: this.#stance(), switched: this.switched, grabs: this.#grabs, aim: want && parseId(want), storm: this.#storm }); } else if (this.control === 'flick' && !out.over) this.input.rest(); else this.input.disarm();
+    if (this.control === 'flick') this.after(700, () => { if (this.phase === 'shown') this.layer.append(h('div.hintline', out.over ? (this.lesson ? 'Tap to go on' : 'Tap for the results') : this.lesson ? (out.again ? 'Tap to try that again' : 'Tap for the next one') : isDog ? 'Tap or swipe for your turn' : 'Tap or swipe to ride on')); });
     this.hold = hold; this.#wait();
   }
 
@@ -394,7 +412,7 @@ class Controller {
     if (o.shut) nodes = [h('p.note.signed', sign, h('span', `${{ green: 'Green', blue: 'Blue', black: 'Black' }[rating(j.id)]} trail, closed. That cost a bail: ${run.over ? 'the lift is closed.' : `${run.lives} left.`}`))];
     else if (j.bail) nodes = [h('p.note', `${this.#tip(j)} ${chair ? bails : 'Your flow is gone.'}`)];
     else nodes = [h('div.tally', pts, h('ul', { 'aria-label': 'Multipliers' }, h('li', sign, 'Base ', h('b', num(basePoints(j.id)))), o.parts.map((p) => h('li', `${p.label} `, h('b', `×${p.mult}`)))))];
-    if (o.justClosed) this.after(1500, () => { app.sound.play('close'); app.toast({ green: 'Storm is coming in. Green trails are closed.', blue: 'Blue trails are closed.', black: 'Black trails are closed. Double blacks only.' }[o.justClosed], 'flake'); });
+    if (o.justClosed) this.#tell({ green: 'Storm is coming in. Green trails are closed.', blue: 'Blue trails are closed.', black: 'Black trails are closed. Double blacks only.' }[o.justClosed]);
     return { nodes, points: o.points, stamp: o.shut ? ['Trail closed', 'ink'] : j.bail ? null : [LANDINGS[j.landing].name, j.landing === 'stomped' ? '' : 'ink'], over: o.over, shut: o.shut, hold: o.over ? 4200 : 0 };
   }
 
@@ -403,16 +421,16 @@ class Controller {
     const Who = (x) => (x.dog ? 'The dog' : x.name); const T = trickName(j.id); const S = g.players[g.setter];
     const takes = o.letter && `${Who(p)} ${p.name === 'You' ? 'take' : 'takes'} ${o.letter === 'W' ? 'a' : 'an'} ${o.letter}.`;
     const text = { set: `${Who(q)} ${q.name === 'You' ? 'have' : 'has'} to match it.`, 'missed-set': `No trick set. ${q.name === 'You' ? 'Your' : `${Who(q)}’s`} turn to set.`, 'too-easy': 'A straight air does not count here.', used: `${T} has been done. Pick a new one next time.`, matched: `Matched. ${Who(S)} ${S.name === 'You' ? 'set' : 'sets'} the next one.`, letter: takes }[o.kind];
-    if (o.stormy && !o.over) this.after(1500, () => { this.app.sound.play('close'); this.app.toast('Storm is coming in. A missed set costs a letter now.', 'flake'); });
+    if (o.stormy && !o.over) this.#tell('Storm is coming in. A missed set costs a letter now.');
     if (o.letter) { this.app.sound.play('letter'); } else if (o.kind === 'matched' || o.kind === 'set') this.after(150, () => this.app.sound.play('cowbell'));
     this.#paintHud(); this.handoff = g.turn !== me; if (g.turn !== me && this.control === 'flick') this.switched = false;
     const says = dogI >= 0 && [dogLine(o, dogI), o.letter ? (me === dogI ? 'wince' : 'stoked') : o.kind === 'missed-set' && me === dogI ? 'wince' : 'still', 650];
     return { nodes: [h('p.note', o.letter && o.kind !== 'letter' ? `${text} ${takes}` : text)], says, stamp: o.letter ? [o.letter] : o.kind === 'matched' ? ['Matched', 'ink'] : o.kind === 'set' ? ['Set', 'ink'] : null, over: o.over, hold: isDog ? 3600 : 0 };
   }
 
-  // A card over the waiting board, before anybody jumps.
+  // A card over the waiting board, before anybody jumps. The tap that closed the last poster must not go on to a button here.
   #waitFor(title, text, ...buttons) {
-    this.#setOut('wait'); this.handoff = false; this.input.disarm(); this.ask.replaceChildren(); this.layer.replaceChildren(h('div.card.mid.hit', h('h2', title), h('p', text), h('div.stack', buttons))); this.layout(); buttons[0].focus({ preventScroll: true });
+    this.#setOut('wait'); this.handoff = false; this.app.shownAt = performance.now(); this.input.disarm(); this.ask.replaceChildren(); this.layer.replaceChildren(h('div.card.mid.hit', h('h2', title), h('p', text), h('div.stack', buttons))); this.layout(); buttons[0].focus({ preventScroll: true });
   }
 
   #welcome() { this.#waitFor('Your first Park Lap', 'Eight jumps, any trick you like. Doing the same one again pays less each time. A new one builds your flow, and flow multiplies everything.', h('button.btn.red', { onclick: () => this.#ready() }, 'Ride it'), h('button.btn.quiet', { onclick: () => this.app.show(Home, { hello: true }) }, 'Look around first')); }
@@ -420,12 +438,12 @@ class Controller {
   #handOver() { const g = this.game; this.#waitFor(`Pass it to ${g.player.name}`, g.phase === 'match' ? `Match the ${trickName(g.target.id)} or take a letter.` : 'Set any trick you like.', h('button.btn.red', { onclick: () => this.#ready() }, `I am ${g.player.name}`)); }
 
   #dogTurn() {
-    const { app } = this; const g = this.game; this.phase = 'dog'; this.input.disarm(); this.handoff = false; if (this.control === 'flick') this.switched = false; app.stage.switched = false; this.#paintHud();
+    const { app } = this; const g = this.game; this.phase = 'dog'; this.handoff = false; this.#weather(); if (this.control === 'flick') { this.switched = false; this.input.watch(); } else this.input.disarm(); app.stage.switched = false; this.#paintHud();
     const j = dogThrow(g, this.level, { form: app.d.stats.dogForm[this.level] }); const t = parseId(j.id);
     let path = idealPath(t, { stance: 'regular', steps: 140 }); if (j.bail) path = path.slice(0, Math.round(path.length * (j.bail === 'scorpion' && t.flips ? 0.60 : 0.86)));
     path = withRates(path, 0.9); app.stage.setStance('regular'); app.wear('bernard'); this.el.classList.add('on-dog');
     const jump = { ...j, bail: j.bail || null, grab: null, switched: false, res: { id: j.id, endsSwitched: false }, opts: { switched: false } }; this.jump = { ...jump, path };
-    this.#showPoster(this.#lines(jump), path, { bail: !!j.bail, switched: false }); this.after(REPLAY[this.control] * 1000, () => this.#reveal(jump));
+    this.#showPoster(this.#lines(jump), path, { bail: !!j.bail, switched: false }); this.#then(() => this.#reveal(jump));
   }
 
   // ---- the end -----------------------------------------------------------

@@ -175,7 +175,7 @@ export function grabPoints({ w, h }, opts) {
 
 export class FlickInput {
   /**
-   * on: { touch(), drag(points), allow(flight), launch(flight), land(jump), skip() },
+   * on: { touch(), drag(points), allow(flight), launch(flight), land(jump), skip(), hurry() },
    * and for strokes that do not take off: weak(flight or null), and lost(): the
    * system took the finger away.
    */
@@ -199,6 +199,8 @@ export class FlickInput {
   disarm() { this.state = 'off'; this.points = null; this.flight = null; }
   /** The last jump is on show: a swipe from here goes straight into the next one. */
   rest() { this.state = 'shown'; this.points = null; }
+  /** Somebody else is riding. A touch only hurries things along. */
+  watch() { this.disarm(); this.state = 'watch'; }
   /** Let go of the page for good. */
   close() { this.disarm(); window.removeEventListener('keydown', this.keys); window.removeEventListener('keyup', this.keys); }
 
@@ -212,9 +214,10 @@ export class FlickInput {
   #down(e) {
     const p = this.#at(e); this.fingers.set(e.pointerId, { px: p.px, py: p.py, t0: p.t, t1: Infinity });
     if (this.points && e.pointerId !== this.id && p.t - this.points.at(-1).t < 0.25) return; // another finger brushes the glass in mid-swipe
+    if (this.state === 'watch' || (this.state === 'landed' && p.t - this.cur.at >= 0.25)) this.on.hurry?.(); // it may put the poster up, and then this touch can be the next swipe
     if (this.state === 'ready' || this.state === 'shown') { this.points = [p]; this.id = e.pointerId; try { this.surface.setPointerCapture(e.pointerId); } catch { /* synthetic */ } if (this.state === 'ready') this.on.touch?.(); }
     else if (this.state === 'air') this.#tap([...this.fingers.values()].filter((f) => f.t1 === Infinity));
-    else if (this.state === 'landed' && this.cur && p.t - this.cur.at < 0.25) this.cur.hits.push(this.fingers.get(e.pointerId));
+    else if (this.state === 'landed' && p.t - this.cur.at < 0.25) this.cur.hits.push(this.fingers.get(e.pointerId));
   }
 
   #move(e) {

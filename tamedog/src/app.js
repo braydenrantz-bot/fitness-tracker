@@ -1,10 +1,10 @@
 // The shell: one stage, one screen at a time, and the things they all share.
 
-import { h, raw } from './ui/dom.js';
+import { calm, h, raw } from './ui/dom.js';
 import { ICONS } from './ui/icons.js';
 import { dayKey, feedPass, passFor } from './game/quests.js';
 import { designById } from './scene/designs.js';
-import { SKIES } from './scene/world.js';
+import { SKIES, stormy } from './scene/world.js';
 import { coarse } from './platform/rig.js';
 import { Pace } from './platform/pace.js';
 
@@ -54,12 +54,16 @@ export class App {
 
   /** Dress the stage and the interface in the player's board, stance and sky. */
   theme({ sky = this.d.sky, board = this.d.board, stance = this.d.stance } = {}) {
-    this.stage.setSky(sky); this.wear(board); this.stage.setStance(stance);
-    const p = SKIES[sky] || SKIES.bluebird; const s = this.rig.el.style;
+    this.stage.setSky(sky); this.wear(board); this.stage.setStance(stance); this.weather(0);
+    document.body.style.background = SKIES[this.stage.skyId].sky[0];
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', SKIES[this.stage.skyId].sky[0]);
+  }
+
+  /** How bad the weather is, 0 to 1: in the picture, and in everything painted to match it. */
+  weather(bad) {
+    this.stage.world.weather(bad, calm()); this.sound.gale(bad); const p = stormy(SKIES[this.stage.skyId], bad); const s = this.rig.el.style;
     s.setProperty('--ink', p.ink); s.setProperty('--paper', p.paper); s.setProperty('--shade', p.snow[1]); s.setProperty('--cast', p.snow[2]); s.setProperty('--deep', p.sky[0]); s.setProperty('--behind', p.sky[1]);
     const pale = contrast(p.paper, p.sky[1]) < contrast(p.ink, p.sky[1]); s.setProperty('--hud', pale ? p.ink : p.paper); s.setProperty('--lit', pale ? '#d93721' : '#ffc22e'); // pale skies need dark lettering
-    document.body.style.background = p.sky[0];
-    document.querySelector('meta[name=theme-color]')?.setAttribute('content', p.sky[0]);
   }
 
   /** On a wide screen: the space to the right of a panel, for the 3D scene. y and h are shares of the height. */
@@ -115,7 +119,7 @@ export class App {
 
   layout() { this.stage.resize(this.rig.w, this.rig.h); this.screen?.layout?.(); }
 
-  toast(text, icon = 'ticket') { const t = h('div.toast', raw(ICONS[icon]), h('span', text)); this.toasts.append(t); setTimeout(() => t.remove(), 3450); while (this.toasts.children.length > 3) this.toasts.firstChild.remove(); }
+  toast(text, icon = 'ticket') { const t = h('div.toast', raw(ICONS[icon]), h('span', text)); this.toasts.append(t); setTimeout(() => t.remove(), 3450); while (this.toasts.children.length > 3) this.toasts.firstChild.remove(); return t; }
 
   // ---- the back button ---------------------------------------------------
   //
