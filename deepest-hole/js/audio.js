@@ -27,7 +27,7 @@
       if (this.ready) { if (this.ac.state === 'suspended' && !this.asleep) this.ac.resume().catch(() => {}); return; }
       const A = root.AudioContext || root.webkitAudioContext; if (!A) return;
       try {
-        const ac = (this.ac = new A()), out = ac.createDynamicsCompressor(); out.threshold.value = -14; out.ratio.value = 5; out.connect(ac.destination);
+        const ac = (this.ac = new A()), out = ac.createGain(), lim = ac.createDynamicsCompressor(), end = ac.createGain(); out.gain.value = 3.4; lim.threshold.value = -9; lim.knee.value = 6; lim.ratio.value = 14; lim.attack.value = 0.002; lim.release.value = 0.14; end.gain.value = 0.72; out.connect(lim); lim.connect(end); end.connect(ac.destination);
         this.sfx = ac.createGain(); this.sfx.connect(out); this.music = ac.createGain(); this.music.connect(out); this.duck = ac.createGain(); this.duck.connect(this.music);
         this.echo = ac.createDelay(1); this.echo.delayTime.value = 0.31; const fb = ac.createGain(), wet = ac.createGain(), lp = ac.createBiquadFilter(); fb.gain.value = 0.36; wet.gain.value = 0.42; lp.type = 'lowpass'; lp.frequency.value = 1800;
         this.echo.connect(lp); lp.connect(fb); fb.connect(this.echo); lp.connect(wet); wet.connect(this.duck);
@@ -55,7 +55,9 @@
       s.connect(q); q.connect(g); g.connect(o.to || this.sfx); s.start(t, Math.random() * 0.8); s.stop(t + dur + 0.05);
     }
     once(key, gap) { const t = this.ready ? this.ac.currentTime : 0; if (t - (this.last[key] || -9) < gap) return false; this.last[key] = t; return true; }
-    notes(list, gap, dur, o = {}) { list.forEach((m, i) => this.tone(mtof(m), dur, Object.assign({}, o, { at: (o.at || 0) + i * gap }))); }
+    /* Jingles are written in C major, then moved into the key of the music that is playing */
+    fit(m) { const T = this.tune, third = T.ch[0][1], pc = m % 12, minor = third === 3 || third === 5; if (minor) m += pc === 4 ? -1 : pc === 9 ? 1 : pc === 11 ? -1 : 0; return m + ((T.root + 6) % 12) - 6; }
+    notes(list, gap, dur, o = {}) { list.forEach((m, i) => this.tone(mtof(this.fit(m)), dur, Object.assign({}, o, { at: (o.at || 0) + i * gap }))); }
 
     /* ---------- What each thing sounds like ---------- */
     on(e, g) {
@@ -66,7 +68,7 @@
           if (ice) { this.tone(1900 + Math.random() * 1400, 0.14, { v: 0.07 * near, type: 'triangle', slide: 0.7 }); this.noise(0.08, { f: 5200, v: 0.1 * near }); }
           else if (e.t === DH.C.POT) { this.noise(0.13, { f: 2600, v: 0.2 * near, q: 1.6 }); this.tone(880, 0.09, { v: 0.07, type: 'square', slide: 0.5 }); }
           else { this.noise(hard ? 0.12 : 0.09, { f: (hard ? 1500 : 640) - soft * 12 + Math.random() * 180, v: (hard ? 0.2 : 0.17) * near }); this.tone(hard ? 170 : 125, 0.09, { v: 0.17 * near, slide: 0.55 }); } break; }
-        case 'ore': { const k = PENTA[Math.min(PENTA.length - 1, e.streak - 1)], b = 72 + (e.i % 3 === 2 ? 5 : 0); this.tone(mtof(b + k), 0.22, { v: 0.13, type: 'triangle', echo: true }); this.tone(mtof(b + 12 + k), 0.14, { v: 0.05 }); if (e.i % 3 === 2) this.notes([b + k + 7, b + k + 12, b + k + 16], 0.055, 0.28, { v: 0.08, type: 'triangle', at: 0.05, echo: true }); if (e.dusted) this.noise(0.1, { f: 2400, v: 0.08 }); break; }
+        case 'ore': { const k = PENTA[Math.min(PENTA.length - 1, e.streak - 1)], b = 72 + (e.i % 3 === 2 ? 5 : 0); this.tone(mtof(this.fit(b + k)), 0.22, { v: 0.13, type: 'triangle', echo: true }); this.tone(mtof(this.fit(b + 12 + k)), 0.14, { v: 0.05 }); if (e.i % 3 === 2) this.notes([b + k + 7, b + k + 12, b + k + 16], 0.055, 0.28, { v: 0.08, type: 'triangle', at: 0.05, echo: true }); if (e.dusted) this.noise(0.1, { f: 2400, v: 0.08 }); break; }
         case 'coins': case 'sack': this.coin(e.type === 'sack' ? 7 : 3); break;
         case 'chest': this.noise(0.12, { f: 700, v: 0.16 }); this.notes([67, 72, 76, 79], 0.06, 0.24, { v: 0.12, type: 'triangle', echo: true }); this.coin(6, 0.18); break;
         case 'gift': this.notes([79, 84], 0.07, 0.18, { v: 0.1, type: 'triangle' }); break;
@@ -77,15 +79,16 @@
         case 'boom': if (near > 0.02) { this.noise(0.7, { type: 'lowpass', f: 900, slide: 0.12, v: 0.55 * near }); this.tone(95, 0.55, { v: 0.5 * near, slide: 0.3 }); } break;
         case 'hiss': this.noise(0.5, { f: 4200, v: 0.14, a: 0.08, slide: 1.5 }); break;
         case 'puff': this.noise(0.3, { type: 'lowpass', f: 900, v: 0.2, a: 0.02 }); break;
-        case 'cough': this.noise(0.12, { f: 500, v: 0.16 }); this.noise(0.1, { f: 420, v: 0.14, at: 0.14 }); break;
+        case 'cough': this.noise(0.14, { f: 520, v: 0.4 }); this.noise(0.12, { f: 430, v: 0.36, at: 0.15 }); break;
         case 'cool': if (this.once('cool', 0.08)) this.noise(0.4, { f: 5200, v: 0.09 * near, slide: 0.5 }); break;
         case 'shatter': for (let i = 0; i < 7; i++) this.tone(1500 + Math.random() * 2600, 0.24, { v: 0.05, type: 'triangle', at: i * 0.035, echo: true }); break;
         case 'hurt': this.tone(210, 0.28, { v: 0.24, type: 'square', slide: 0.42, cut: 1100 }); this.noise(0.14, { f: 700, v: 0.2 }); break;
-        case 'wobble': if (near > 0.1 && this.once('wob', 0.2)) for (let i = 0; i < 4; i++) this.noise(0.05, { f: 420, v: 0.12 * near, at: i * 0.09 }); break;
+        case 'wobble': if (near > 0.1 && this.once('wob', 0.2)) for (let i = 0; i < 4; i++) { this.noise(0.07, { f: 420, v: 0.42 * near, at: i * 0.11, q: 1.4 }); this.tone(130 - i * 9, 0.07, { v: 0.12 * near, type: 'triangle', at: i * 0.11 }); } break;
         case 'thud': case 'crumble': if (near > 0.05) { this.tone(82, 0.24, { v: 0.36 * near, slide: 0.45 }); this.noise(0.18, { type: 'lowpass', f: 500, v: 0.28 * near }); } break;
         case 'slam': if (e.near < 8 && this.once('slam', 0.05)) { const v = clamp(1 - e.near / 8, 0, 1); this.tone(70, 0.2, { v: 0.3 * v, slide: 0.5 }); this.noise(0.09, { f: 1900, v: 0.14 * v, q: 3 }); } break;
         case 'aim': this.notes([76, 76], 0.16, 0.08, { v: 0.09, type: 'square', cut: 1600 }); break;
-        case 'dart': this.noise(0.16, { f: 2400, v: 0.16, slide: 0.4, q: 2 }); break;
+        case 'dart': this.noise(0.18, { f: 2400, v: 0.36, slide: 0.4, q: 2 }); break;
+        case 'dartHit': if (near > 0.1) this.noise(0.05, { f: 3000, v: 0.2 * near, q: 2 }); break;
         case 'land': this.tone(110, 0.11, { v: e.hard ? 0.3 : 0.15, slide: 0.5 }); break;
         case 'bump': this.tone(190, 0.07, { v: 0.14, type: 'square', cut: 700, slide: 0.7 }); this.tone(2300, 0.05, { v: 0.04, type: 'triangle' }); break;
         case 'tooHard': this.notes([48, 45], 0.11, 0.14, { v: 0.14, type: 'square', cut: 800 }); break;
@@ -95,13 +98,15 @@
         case 'refill': this.notes([67, 74, 79], 0.07, 0.5, { v: 0.1, echo: true }); break;
         case 'critter': if (near > 0.02) { this.tone(520, 0.13, { v: 0.14, type: 'square', slide: 0.3, cut: 2000 }); this.coin(2, 0.06); } break;
         case 'poof': this.tone(700, 0.4, { v: 0.1, slide: 0.25 }); break;
-        case 'drop': break;
+        case 'bombSet': this.noise(0.9, { f: 5200, v: 0.07, a: 0.05 }); [0, 0.3, 0.55, 0.75, 0.88].forEach((at, i) => this.tone(700 + i * 90, 0.05, { v: 0.09, type: 'square', cut: 2600, at })); break;
+        case 'bagFull': this.notes([67, 62], 0.1, 0.2, { v: 0.14, type: 'triangle' }); this.tone(120, 0.12, { v: 0.2, slide: 0.6 }); break;
+        case 'tooFar': this.no(); break;
+        case 'ended': this.notes([48, 60, 64, 67, 72, 76], 0.14, 3, { v: 0.1, echo: true }); break;
         case 'lift': this.noise(1.1, { type: 'lowpass', f: 260, slide: 3.2, v: 0.22, a: 0.2 }); this.tone(70, 1.2, { v: 0.16, type: 'sawtooth', cut: 420, slide: 2.4, a: 0.1 }); break;
         case 'winch': for (let i = 0; i < 9; i++) this.noise(0.035, { f: 1500 + i * 60, v: 0.13, at: i * 0.075, q: 4 }); this.tone(180, 0.9, { v: 0.1, type: 'triangle', slide: 2.6, a: 0.05 }); break;
         case 'arrive': this.notes([72, 79], 0.1, 0.5, { v: 0.12, type: 'triangle', echo: true }); break;
         case 'blackout': this.notes([64, 60, 57, 52], 0.17, 0.5, { v: 0.15, type: 'triangle', echo: true }); break;
-        case 'home': break;
-        case 'buy': if (e.id === 'drill') { this.notes([60, 67, 72, 79], 0.06, 0.32, { v: 0.14, type: 'triangle', echo: true }); this.noise(0.3, { f: 2200, v: 0.09, slide: 1.8, q: 3 }); } else this.notes([67, 72, 79], 0.06, 0.26, { v: 0.13, type: 'triangle', echo: true }); break;
+                case 'buy': if (e.id === 'drill') { this.notes([60, 67, 72, 79], 0.06, 0.32, { v: 0.14, type: 'triangle', echo: true }); this.noise(0.3, { f: 2200, v: 0.09, slide: 1.8, q: 3 }); } else this.notes([67, 72, 79], 0.06, 0.26, { v: 0.13, type: 'triangle', echo: true }); break;
         case 'order': this.notes([72, 76, 79, 84], 0.08, 0.34, { v: 0.11, type: 'triangle', at: 0.3, echo: true }); break;
         case 'badge': this.notes([79, 84, 88], 0.08, 0.4, { v: 0.1, type: 'triangle', echo: true, at: 0.1 }); break;
         case 'sold': this.coin(6); break;
@@ -109,7 +114,7 @@
         case 'rushReady': this.notes([76, 83], 0.08, 0.3, { v: 0.09, type: 'triangle', echo: true }); break;
         case 'rushEnd': this.tone(440, 0.4, { v: 0.12, type: 'sawtooth', cut: 1000, slide: 0.3 }); break;
         case 'lowLight': this.tone(e.late ? 880 : 660, 0.09, { v: 0.09, type: 'triangle' }); if (e.late) this.tone(880, 0.09, { v: 0.09, type: 'triangle', at: 0.13 }); break;
-        case 'layer': this.notes(TUNES[e.L].ch[0].map((n) => TUNES[e.L].root + 12 + n), 0.13, 1.4, { v: 0.09, type: 'triangle', echo: true }); break;
+        case 'layer': TUNES[e.L].ch[0].forEach((n, i) => this.tone(mtof(TUNES[e.L].root + 12 + n), 1.4, { at: i * 0.13, v: 0.09, type: 'triangle', echo: true })); break;
         case 'flip': this.tone(220, 1.1, { v: 0.14, slide: 4 }); this.tone(880, 1.1, { v: 0.1, slide: 0.25 }); break;
         case 'knock': this.knock(1); break;
         case 'bottom': this.noise(2.4, { type: 'lowpass', f: 300, slide: 9, v: 0.2, a: 0.8 }); this.notes([60, 64, 67, 71, 74, 79, 83, 86], 0.16, 2.6, { v: 0.1, echo: true }); break;
@@ -126,7 +131,7 @@
     frame(g) {
       if (!this.ready || this.asleep) return;
       const ac = this.ac, now = ac.currentTime, p = g.p, busy = g.mode === 'dive' && (p.dig || p.hit);
-      if (busy && this.once('drill', 0.052)) { const w = DH.TOUGH[p.dig && p.dig.t] || 1.4; this.noise(0.05, { f: 380 + (p.dig ? p.dig.k : 0.5) * 520 + (w > 2 ? 700 : 0), v: 0.05 + (w > 2 ? 0.02 : 0), q: 1.6 }); this.tone(64 + g.up.drill * 3 + (p.dig ? p.dig.k * 26 : 0), 0.05, { v: 0.05, type: 'sawtooth', cut: 420 }); }
+      if (busy && this.once('drill', 0.052)) { const w = DH.TOUGH[p.dig && p.dig.t] || 1.4; this.noise(0.05, { f: 380 + (p.dig ? p.dig.k : 0.5) * 520 + (w > 2 ? 700 : 0), v: 0.085 + (w > 2 ? 0.035 : 0), q: 1.6 }); this.tone(64 + g.up.drill * 3 + (p.dig ? p.dig.k * 26 : 0), 0.05, { v: 0.085, type: 'sawtooth', cut: 420 }); }
       const T = g.mode === 'home' ? HOME : TUNES[DH.layerOf(Math.max(0, p.y))]; if (T !== this.tune) { this.tune = T; this.step = 0; this.next = Math.max(this.next, now + 0.35); }
       if (this.quiet) return;
       if (this.next < now - 0.5) this.next = now + 0.05;

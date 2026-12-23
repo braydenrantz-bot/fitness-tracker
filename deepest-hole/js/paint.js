@@ -272,7 +272,8 @@
         for (let j = Math.floor((y0 - 2) / G); j <= (y1 + 2) / G; j++) for (let i = Math.floor((x0 - 2) / G); i <= (x1 + 2) / G; i++) {
           const A = pt(i, j), B = pt(i + 1, j), D = pt(i, j + 1), E = pt(i + 1, j + 1), mx = (A[0] + E[0]) / 2, my = (A[1] + E[1]) / 2;
           if (!inside(mx, my) && !inside(A[0], A[1]) && !inside(B[0], B[1]) && !inside(D[0], D[1]) && !inside(E[0], E[1])) continue;
-          const p = PAL[skin(Math.floor(mx), Math.floor(my))], f = hash(i, j, 43) < 0.5, h1 = hash(i, j, 44), h2 = hash(i, j, 45);
+          const sk = skin(Math.floor(mx), Math.floor(my)); if (my > 906 && my < 984 && [A, B, D, E].some((v) => skin(Math.floor(v[0]), Math.floor(v[1])) !== sk)) continue; // facets stay inside their patch
+          const p = PAL[sk], f = hash(i, j, 43) < 0.5, h1 = hash(i, j, 44), h2 = hash(i, j, 45);
           const q = f ? [[A, B, D], [B, E, D]] : [[A, B, E], [A, E, D]];
           for (const [t3, h] of [[q[0], h1], [q[1], h2]]) { const col = tint(p, h); if (col) poly(a, [LX(t3[0][0]), LY(t3[0][1]), LX(t3[1][0]), LY(t3[1][1]), LX(t3[2][0]), LY(t3[2][1])], col); }
         }
