@@ -1,6 +1,6 @@
 // Plays the real game in a real browser. Throws are simulated with rigid-body
 // physics and fed in as devicemotion events; swipes and taps are real pointers.
-// Needs Playwright with Chromium. Run: node tests/browser/play.cjs [part of a name, or a pattern]
+// Needs Playwright with Chromium. Run: node tests/browser/play.cjs [part of a name, a pattern, or a share like 1/3]
 
 const http = require('http'); const fs = require('fs'); const path = require('path'); const assert = require('assert/strict');
 const { chromium, devices } = require('playwright');
@@ -337,7 +337,7 @@ for (const [who, o] of [['a phone', { device: 'Pixel 7' }], ['a desktop', {}]]) 
 (async () => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r)); base = `http://127.0.0.1:${server.address().port}`;
   browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-  const only = new RegExp(process.argv[2] || '', 'i'); const list = tests.filter((t) => only.test(t.name)); if (!list.length) { console.log('No test has a name like that.'); process.exit(1); } let failed = 0; let i = 0;
+  const want = process.argv[2] || ''; const share = /^(\d+)\/(\d+)$/.exec(want); const only = new RegExp(want, 'i'); const list = tests.filter((t, i) => (share ? i % share[2] === share[1] - 1 : only.test(t.name))); if (!list.length) { console.log('No test has a name like that.'); process.exit(1); } let failed = 0; let i = 0;
   await Promise.all(Array.from({ length: 5 }, async () => { while (i < list.length) { const t = list[i++]; const t0 = Date.now(); try { await t.f(); console.log(`ok      ${t.name} (${((Date.now() - t0) / 1000).toFixed(1)} s)`); } catch (e) { failed++; console.log(`NOT OK  ${t.name}\n        ${String(e.message).split('\n').slice(0, 9).join('\n        ')}\n        ${(e.stack || '').split('\n').find((l) => /play\.cjs/.test(l)) || ''}`); } } }));
   await browser.close(); server.close(); console.log(`\n${list.length - failed} of ${list.length} passed`); process.exitCode = failed ? 1 : 0;
 })();
