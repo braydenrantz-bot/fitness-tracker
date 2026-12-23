@@ -12,10 +12,11 @@ named after it. Or it is named after him.
 
 **<https://playtamedog.netlify.app>**, on a phone, a tablet or a computer.
 
-It installs like an app: full screen, with its own icon, and it plays offline.
-On an iPhone open it in Safari and tap •••, Share, Add to Home Screen, then
-leave Open as Web App on. Android and desktop browsers ask by themselves, or
-from Settings in the game. The installed app keeps its own scores.
+It installs like an app, with its own icon, and plays offline: full screen on a
+phone, in a window of its own on a computer. On an iPhone, open it in Safari and
+tap •••, Share, Add to Home Screen, then leave Open as Web App on. Android and
+desktop browsers ask by themselves, or from Settings in the game. The installed
+app keeps its own scores.
 
 To run your own copy, any static web server will do. There is no build step.
 
@@ -85,7 +86,8 @@ a set: they download it during one visit and play it from the next. The stamp in
 `sw.js` is what tells them there is a next one, and a test fails if you forget it.
 
 `deploy.mjs` needs a Netlify token in `NETLIFY_AUTH_TOKEN` and sends only what a
-player needs. `_headers` holds the security rules the host sends with every file;
+player needs. It also says who can open the result: some Netlify accounts keep
+new projects private until you change Project visibility. `_headers` holds the security rules the host sends with every file;
 the browser tests run under the same ones. If the game moves, change the address
 in `tools/deploy.mjs` and in the head of `index.html`.
 

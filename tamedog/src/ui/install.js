@@ -41,7 +41,7 @@ export async function install(app) {
   }
   if (!STEPS[how]) return;
   const title = how === 'mac' ? 'Put it in your Dock' : 'Put it on your home screen';
-  me = sheet(app, title, h('h2', title), h('p', 'It opens full screen and plays without a signal.'),
+  me = sheet(app, title, h('h2', title), h('p', `It opens ${app.touch ? 'full screen' : 'in a window of its own'} and plays without a signal.`),
     h('ol.howto', STEPS[how].map(([icon, words]) => h('li', h('i', raw(ICONS[icon])), h('span', words.map((w) => (Array.isArray(w) ? h(w[0], w[1]) : w)))))),
     how === 'safari' || how === 'ios' ? h('p.small', 'The app keeps its own scores, apart from the ones in the browser.') : null,
     h('div.stack', done));
