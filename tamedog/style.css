@@ -263,4 +263,4 @@ svg{display:block}
 [data-shape=wide] .card:not(.mid){left:max(5vw,32px);right:auto;bottom:auto;border-radius:20px;box-shadow:0 0 0 4px var(--ink);top:50%;transform:translateY(-50%);width:min(430px,38%);padding:26px;animation:fade .24s both}
 [data-shape=wide] .hintline{font-size:16px}[data-shape=wide] .hud{inset:20px 26px auto 26px}[data-shape=wide] .topbar{inset:20px 26px auto 26px}
 [data-shape=wide] .btn.quiet{min-height:44px}
-@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;animation-iteration-count:1!important;transition-duration:.01ms!important}.toast{animation:none!important}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;animation-iteration-count:1!important;transition:none!important}.toast{animation:none!important}}

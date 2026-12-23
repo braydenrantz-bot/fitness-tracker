@@ -246,6 +246,13 @@ test('a dropped phone that bounces twice costs exactly one bail', async () => {
   await toss(p, 'left', 360); await p.waitForFunction(() => window.tamedog.screen.run.n === 2, null, { timeout: 9000 }); assert.equal(await p.evaluate(() => window.tamedog.screen.run.strikes), 1); await p.done();
 });
 
+for (const reducedMotion of ['no-preference', 'reduce']) test(`the trick name fills the poster and never runs off it (motion: ${reducedMotion})`, async () => {
+  const p = await open({ device: 'Pixel 7', store: READY, context: { reducedMotion } }); await button(p, /Park Lap/).click(); await phase(p, 'ready');
+  for (const id of ['back1-bs-540', 'tame1', 'front2-fs-1080']) { await beat(p, id); await phase(p, 'shown'); await p.waitForTimeout(600); const [name, box] = await p.evaluate(() => [document.querySelector('.lockup').textContent, (() => { const b = document.querySelector('.lockup').getBoundingClientRect(); return [...document.querySelectorAll('.lockup .line:not(.ruled) span')].map((s) => { const r = s.getBoundingClientRect(); return [r.left - b.left, r.right - b.right].map(Math.round); }); })()]);
+    assert.ok(box.length && box.flat().every((d) => Math.abs(d) <= 4), `${name}: ${JSON.stringify(box)}`); await p.touchscreen.tap(200, 300); await phase(p, 'ready'); }
+  await p.done();
+});
+
 test('paging through the trickbook keeps the keyboard on the button', async () => {
   const p = await open({ store: READY }); await button(p, /Trickbook/).click(); await p.locator('[data-id="back1"]').click(); await button(p, 'Next trick').focus(); const name = () => p.getByRole('heading', { level: 2 }).first().getAttribute('aria-label'); const seen = new Set([await name()]);
   for (let i = 0; i < 3; i++) { await p.keyboard.press('Enter'); await p.waitForTimeout(60); seen.add(await name()); } assert.equal(seen.size, 4, [...seen].join()); await p.done();

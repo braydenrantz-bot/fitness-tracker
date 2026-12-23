@@ -10,7 +10,7 @@ let ruler;
 
 function widths(text) {
   if (memo.has(text)) return memo.get(text);
-  if (!ruler) { ruler = h('span.disp', { 'aria-hidden': 'true', style: { position: 'fixed', left: '0', top: '-500px', whiteSpace: 'nowrap', fontSize: '100px', visibility: 'hidden' } }); document.body.append(ruler); }
+  if (!ruler) { ruler = h('span.disp', { 'aria-hidden': 'true', style: { position: 'fixed', left: '0', top: '-500px', whiteSpace: 'nowrap', fontSize: '100px', visibility: 'hidden', transition: 'none' } }); document.body.append(ruler); }
   ruler.textContent = text;
   // offsetWidth ignores transforms on the page, so a turned rig measures the same.
   const w = AXIS.map((a) => { ruler.style.fontStretch = `${a}%`; return ruler.offsetWidth; });
