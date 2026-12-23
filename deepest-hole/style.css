@@ -177,6 +177,7 @@ button { border: 0; padding: 0; background: none; cursor: pointer; touch-action:
 #title-note { grid-column: 1 / -1; justify-self: center; padding: 7px 16px; border-radius: 12px; background: var(--slab); color: #fff; font-size: 15px; text-align: center; } #title-note:empty { display: none; }
 #b-go { min-height: 66px; font-size: 25px; } #b-title-menu { width: 66px; height: 66px; border-radius: 18px; --hole: #2a1433; } #b-title-menu .ico { width: 30px; height: 30px; }
 #modal { position: absolute; inset: 0; display: grid; place-items: center; padding: calc(16px + var(--st)) 16px calc(16px + var(--sb)); background: rgba(27, 12, 34, .68); animation: fade .18s; overflow: hidden; } @keyframes fade { from { opacity: 0; } }
+.share { display: flex; gap: 10px; margin-top: 12px; } .share:not(:has(> :not([hidden]))) { display: none; } .share > * { flex: 1; } .share > [hidden] { display: none; } .share button { width: 100%; }
 #sheet { position: relative; width: min(100%, 460px); max-height: 100%; overflow-y: auto; overscroll-behavior: contain; background: var(--paper); border-radius: 26px; padding: 24px 22px 24px; animation: rise .28s; outline: none; }
 #sheet h2 { font: 400 27px/1.12 var(--big); text-wrap: balance; } #sheet > p { margin-top: 10px; } #sheet .sub { font-size: 18px; }
 #sheet .acts { display: grid; gap: 14px; margin-top: 22px; } #sheet .acts.two { grid-template-columns: 1fr 1fr; }

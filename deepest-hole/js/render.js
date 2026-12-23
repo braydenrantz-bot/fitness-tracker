@@ -66,7 +66,7 @@
     trim(max) {
       if (this.chunks.size <= max) return;
       const old = [...this.chunks.entries()].sort((a, b) => a[1].used - b[1].used);
-      for (let i = 0; i < old.length && this.chunks.size > max; i++) if (old[i][1].used < this.n) { this.chunks.delete(old[i][0]); if (this.spare.length < 6) this.spare.push(old[i][1].cv); }
+      for (let i = 0; i < old.length && this.chunks.size > max; i++) if (old[i][1].used < this.n) { this.chunks.delete(old[i][0]); if (this.spare.length < 12) this.spare.push(old[i][1].cv); }
     }
 
     /* ---------- Little things that fly ---------- */
@@ -121,7 +121,7 @@
         default:
       }
     }
-    wipeDeep() { for (const [key, k] of this.chunks) if (key >= 200) { this.chunks.delete(key); if (this.spare.length < 6) this.spare.push(k.cv); } }
+    wipeDeep() { for (const [key, k] of this.chunks) if (key >= 200) { this.chunks.delete(key); if (this.spare.length < 12) this.spare.push(k.cv); } }
     coins(x, y, n) { this.burst(n, x, y, () => ({ vx: rnd(-3.4, 3.4), vy: rnd(-6.5, -2), g: 16, life: rnd(0.45, 0.8), r: rnd(0.08, 0.13), col: '#ffd23f', k: 'coin' })); }
     dust(x, y, n) { this.burst(n, x, y, () => ({ x: x + rnd(-0.4, 0.4), vx: rnd(-2, 2), vy: rnd(-1.2, 0.2), life: rnd(0.35, 0.7), r: rnd(0.09, 0.2), col: '#e8d6c0', a: 0.4, drag: 3 })); }
     steam(x, y, n) { this.burst(n, x, y, () => ({ vx: rnd(-1, 1), vy: rnd(-2.6, -0.8), life: rnd(0.6, 1.1), r: rnd(0.14, 0.3), col: '#ffffff', a: 0.4, drag: 1.5 })); }
