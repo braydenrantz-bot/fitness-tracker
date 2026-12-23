@@ -62,22 +62,24 @@ const toss = (p, dir, deg, o) => p.evaluate(([a, d, o]) => window.phone.toss(a, 
 
 // Swipe the way the game shows for a trick and tap on its mark, with real
 // pointers and a clock held by hand. over: degrees past the mark; spot: tap on
-// the name of a grab; aim: as if the game had asked for this one; ms: how long the swipe takes.
+// the name of a grab; aim: as if the game had asked for this one; ms: how long
+// the swipe takes, if not as long as the game says.
 async function flick(p, id, { over = 0, spot = null, aim = false, ms = null, land = true } = {}) {
   await phase(p, 'ready');
   const s = await p.evaluate(async ([id, aim]) => {
     const { strokeFor } = await import('./src/input/flick.js'); const { parseId } = await import('./src/core/tricks.js'); const c = window.tamedog.screen; const i = c.input; const t = parseId(id); const s = strokeFor(id, i);
-    window.__t = window.__t || 100; i.now = () => window.__t; if (aim) i.aim = t; const at = ([x, y]) => { const q = i.map.at(x, y); return [q.x, q.y]; }; return { a: at(s.from), b: at(s.to), deg: t.spin + 360 * t.flips };
+    window.__t = window.__t || 100; i.now = () => window.__t; if (aim) i.aim = t; const at = ([x, y]) => { const q = i.map.at(x, y); return [q.x, q.y]; }; const [a, b] = [at(s.from), at(s.to)];
+    const strength = t.flips && t.spin && { gently: 1.8, hard: 3.4, 'as hard as you can': 6 }[s.force]; return { a, b, deg: t.spin + 360 * t.flips, ms: strength ? (1000 * Math.hypot(b[0] - a[0], b[1] - a[1])) / strength / i.size : 0 };
   }, [id, aim]);
-  const time = ms || (s.deg > 720 ? 40 : s.deg > 360 ? 75 : 130); const at = (k) => s.a.map((v, i) => v + (s.b[i] - v) * k);
+  const time = ms || s.ms || (s.deg > 720 ? 40 : s.deg > 360 ? 75 : 130); const at = (k) => s.a.map((v, i) => v + (s.b[i] - v) * k);
   await p.mouse.move(...at(0)); await p.mouse.down(); for (let i = 1; i <= 6; i++) { await p.evaluate((d) => { window.__t += d; }, time / 6000); await p.mouse.move(...at(i / 6)); } await p.mouse.up(); if (!land) return null; await phase(p, 'air');
-  const tap = await p.evaluate(async ([deg, over, spot]) => {
-    const { levels, grabPoints } = await import('./src/input/flick.js'); const i = window.tamedog.screen.input; const f = i.flight; const l = levels(f).find((x) => x.deg === deg); if (!l) throw new Error(`this swipe never comes to ${deg}: ${levels(f).map((x) => x.deg)}`);
-    window.__t = i.t0 + l.t + 0.03 + over / Math.max(Math.abs(f.flip), Math.abs(f.spin)); return spot ? grabPoints(i.rig, i)[spot] : [i.rig.w / 2, i.rig.h * 0.47];
-  }, [s.deg, over, spot]);
+  const tap = await p.evaluate(async ([id, over, spot]) => {
+    const { levels, grabPoints, isMark } = await import('./src/input/flick.js'); const { parseId } = await import('./src/core/tricks.js'); const i = window.tamedog.screen.input; const f = i.flight; const l = levels(f).find((x) => isMark(x, parseId(id))); if (!l) throw new Error(`this swipe never comes to ${id}: ${levels(f).map((x) => x.deg)}`);
+    window.__t = i.t0 + l.t + 0.03 + over / (l.rate || Math.max(Math.abs(f.flip), Math.abs(f.spin))); return spot ? grabPoints(i.rig, i)[spot] : [i.rig.w / 2, i.rig.h * 0.47];
+  }, [id, over, spot]);
   await p.mouse.click(...tap); return poster(p);
 }
-const beat = (p, id) => (id ? flick(p, id, { aim: true, ms: 40 }) : flick(p, 'back1', { over: 180 })); // the trick to perfection, or a crash
+const beat = (p, id) => (id ? flick(p, id, { aim: true }) : flick(p, 'back1', { over: 180 })); // the trick to perfection, or a crash
 const rideOn = async (p) => { await phase(p, 'shown'); await p.waitForTimeout(450); await p.mouse.click(p.viewportSize().width / 2, p.viewportSize().height * 0.42); };
 
 // ------------------------------------------------------------------------
@@ -380,7 +382,7 @@ test('a dropped phone that bounces twice costs exactly one bail', async () => {
 
 for (const reducedMotion of ['no-preference', 'reduce']) test(`the trick name fills the poster and never runs off it (motion: ${reducedMotion})`, async () => {
   const p = await open({ device: 'Pixel 7', store: READY, context: { reducedMotion } }); await button(p, /Park Lap/).click(); await phase(p, 'ready');
-  for (const id of ['back1-bs-540', 'tame1', 'front2-fs-1080']) { await beat(p, id); await p.waitForTimeout(600); const [name, box] = await p.evaluate(() => [document.querySelector('.lockup').textContent, (() => { const b = document.querySelector('.lockup').getBoundingClientRect(); return [...document.querySelectorAll('.lockup .line:not(.ruled) span')].map((s) => { const r = s.getBoundingClientRect(); return [r.left - b.left, r.right - b.right].map(Math.round); }); })()]);
+  for (const id of ['back1-bs-540', 'tame1', 'front2-fs-540']) { await beat(p, id); await p.waitForTimeout(600); const [name, box] = await p.evaluate(() => [document.querySelector('.lockup').textContent, (() => { const b = document.querySelector('.lockup').getBoundingClientRect(); return [...document.querySelectorAll('.lockup .line:not(.ruled) span')].map((s) => { const r = s.getBoundingClientRect(); return [r.left - b.left, r.right - b.right].map(Math.round); }); })()]);
     assert.ok(box.length && box.flat().every((d) => Math.abs(d) <= 4), `${name}: ${JSON.stringify(box)}`); await rideOn(p); await phase(p, 'ready'); }
   await p.done();
 });

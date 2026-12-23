@@ -11,6 +11,7 @@ export const LATE = 0.12; // s after touchdown before it counts as a crash
 
 /** Board attitude t seconds into a flight. */
 export function flightAt(f, t) {
+  if (f.steps) { const { flipped, turned } = along(f, t); return qNormalize(qMul(yawQuat(f.turn * turned * RAD), qFromAxisAngle(f.axis, flipped * RAD))); }
   let q = yawQuat(f.spin * RAD * t);
   if (f.flip) q = qMul(q, qFromAxisAngle(f.axis, f.flip * RAD * t));
   else if (f.lean) { const s = Math.sin(f.spin * RAD * t); q = qMul(qFromAxisAngle([1, 0, 0], f.lean * RAD * s * s), q); }
@@ -21,6 +22,7 @@ export const heightAt = (f, t) => 4 * f.h * (t / f.T) * (1 - t / f.T);
 
 /** Moments the board comes round level, with the degrees a landing there is worth. */
 export function levels(f, until = f.T + 0.02) {
+  if (f.steps) return f.steps.filter((s) => s.t < until);
   const out = [];
   const step = f.flip ? 360 / Math.abs(f.flip) : Math.abs(f.spin) > 1 ? 180 / Math.abs(f.spin) : null;
   if (!step) return [{ t: f.T * 0.8, deg: 0, flips: 0 }];
@@ -35,27 +37,27 @@ export function levels(f, until = f.T + 0.02) {
 
 // Degrees of rotation a tap may be out by, for each grade of landing.
 const HOT = 20; const FINE = 38; const EDGE = 64;
-const PER_FLIP = [1, 1, 0.7, 0.5]; const PER_TURN = [1, 1, 1, 0.9, 0.8, 0.7, 0.6, 0.5];
-const rateOf = (f) => Math.max(Math.abs(f.flip), Math.abs(f.spin));
+const PER_TURN = [1, 1, 1, 0.9, 0.8, 0.7, 0.6, 0.5]; // by half turns, and below by flips and then half turns
+const PER_FLIP = [PER_TURN, [1, 0.85, 0.7, 0.58], [0.7, 0.62, 0.52, 0.48], [0.5, 0.46, 0.42, 0.36]];
+const rateOf = (f, level) => level?.rate || Math.max(Math.abs(f.flip), Math.abs(f.spin));
 
 /**
  * How forgiving a mark is: 1 is easy. Each flip after the first and each half
  * turn after a 360 asks for more, and so do a grab and a storm.
  */
 export function tolerance(level, { grab = false, storm = 1 } = {}) {
-  const half = Math.round((level.deg - 360 * level.flips) / 180);
-  const k = level.flips ? PER_FLIP[Math.min(3, level.flips)] * (half > 1 ? 0.85 : half ? 0.95 : 1) : PER_TURN[Math.min(7, half)];
-  return k * (grab ? 0.8 : 1) * storm;
+  const row = PER_FLIP[Math.min(3, level.flips)]; const half = Math.round((level.deg - 360 * level.flips) / 180);
+  return row[Math.min(row.length - 1, half)] * (grab ? 0.8 : 1) * storm;
 }
 
 /** Half widths of a mark in seconds: { hot, fine }. */
-export function windowsAt(f, level, o) { const k = tolerance(level, o); const r = rateOf(f) || 200; return { hot: (HOT * k) / r, fine: (FINE * k) / r }; }
+export function windowsAt(f, level, o) { const k = tolerance(level, o); const r = rateOf(f, level) || 200; return { hot: (HOT * k) / r, fine: (FINE * k) / r }; }
 
 /** Judge a tap at time t: { level, miss (s, + is late), landing | bail }. */
 export function judge(f, t, o) {
-  const r = rateOf(f); if (r < 1) return { level: levels(f)[0], miss: 0, landing: 'stomped' };
-  const near = levels(f, f.T + 0.3); const level = (near.length ? near : levels(f, 9).slice(0, 1)).reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a)); const miss = t - level.t;
-  const out = (Math.abs(miss) * r) / tolerance(level, o);
+  if (rateOf(f) < 1) return { level: levels(f)[0], miss: 0, landing: 'stomped' };
+  const level = levels(f, f.T + 0.3).reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a)); const miss = t - level.t;
+  const out = (Math.abs(miss) * rateOf(f, level)) / tolerance(level, o);
   return { level, miss, ...(out <= HOT ? { landing: 'stomped' } : out <= FINE ? { landing: 'clean' } : out <= EDGE ? { landing: 'sketchy' } : { bail: 'edge' }) };
 }
 
@@ -82,6 +84,38 @@ export function zoneOf(d, aim = null) {
   return ZONES.find(([, to]) => d < to)[0];
 }
 
+// Over a foot a swipe has three strengths, one for each number of flips, and
+// each is a flight of its own: after the flips it goes on turning until the tap.
+// The marks on the way, as [flips, degrees of turn], are all tricks in the book,
+// and the first is the easy one. The rest is how fast it goes, in degrees a second.
+const TURNING = 620;
+const timed = (rate, marks) => {
+  let t = 0; let was = [0, 0];
+  return marks.map(([flips, turn]) => { const [n, by] = [360 * (flips - was[0]), turn - was[1]]; const time = Math.hypot(n, by) / (n ? rate : Math.min(rate, TURNING)); t += time; was = [flips, turn]; return { t, flips, turn, deg: 360 * flips + turn, rate: Math.max(n, by) / time }; });
+};
+const STEPS = [[],
+  timed(520, [[1, 180], [1, 360], [1, 540]]),
+  timed(720, [[1, 180], [2, 180], [2, 360], [2, 540]]),
+  timed(800, [[1, 180], [2, 360], [3, 360], [3, 540]]),
+];
+const POWER = [0, 0, 0.55, 1]; // what it takes for one flip, for two, and for three
+
+/** How many flips there are in a swipe over a foot. The number the game has asked for reaches a little further, so a near miss counts. */
+export function flipsIn(power, want = 0) {
+  if (want && power > POWER[want] - 0.08 && power < (POWER[want + 1] ?? Infinity) + 0.08) return want;
+  return power >= POWER[3] ? 3 : power >= POWER[2] ? 2 : 1;
+}
+
+// How far round a flight over a foot has got. Once it only turns it still
+// tumbles like a cork, over one side and then the other, level at each mark.
+function along(f, t) {
+  const from = f.steps.findLast((s) => s.t <= t) || { t: 0, flips: 0, turn: 0 };
+  const to = f.steps.find((s) => s.t > t) || { t: from.t + 180 / from.rate, flips: from.flips, turn: from.turn + 180 };
+  const u = (t - from.t) / (to.t - from.t); const n = to.flips - from.flips;
+  const tip = n ? 0 : 58 * Math.sin(Math.PI * u) * (f.steps.filter((s) => s.flips === from.flips && s.t <= from.t).length % 2 ? 1 : -1);
+  return { flipped: 360 * (from.flips + n * u) + tip, turned: from.turn + (to.turn - from.turn) * u };
+}
+
 const straightAir = () => ({ T: 1.1, h: 1.1, spin: 0, flip: 0, axis: null, lean: 0, power: 0.2 });
 const rateFor = (power) => 150 + 610 * power ** 0.85;
 
@@ -89,11 +123,12 @@ const rateFor = (power) => 150 + 610 * power ** 0.85;
  * Read a swipe. points: [{px, py, t}] in screen pixels and seconds.
  * board: { size: what counts as a wide swipe, in px; under(px, py): the spot on
  * the board below a pixel, see Stage.deckMap }.
- * aim: the trick the game has asked for, if any. The right kind of swipe gets
- * the right amount of turn; direction, power and timing stay up to the player.
+ * rider: { stance, switched, aim }. aim is the trick the game has asked for, if
+ * any: a near miss counts, but the same swipe does the same thing without it.
  * Returns a flight, or null if it was too small to mean anything.
  */
-export function readSwipe(points, board, aim = null) {
+export function readSwipe(points, board, rider = {}) {
+  const { aim } = rider;
   if (aim && !aim.flips && !aim.spin && points.length) return straightAir();
   if (points.length < 2) return null;
   const end = points[points.length - 1];
@@ -105,23 +140,21 @@ export function readSwipe(points, board, aim = null) {
   if (speed < 0.35 || travel < 24) return null;
   // How far from the middle of the board the stroke passes, and on which side.
   const p = board.under(a.px, a.py); const q = board.under(end.px, end.py); const d = [q.x - p.x, q.y - p.y]; const side = (p.x * d[1] - p.y * d[0]) / (Math.hypot(...d) || 1); // + turns it anticlockwise
-  const power = clamp((speed - 0.35) / 4.2, 0, 1);
-  return aimed(makeFlight({ zone: zoneOf(Math.abs(side), aim), dir: v, turn: Math.sign(side) || 1, power }), aim);
+  return makeFlight({ ...rider, zone: zoneOf(Math.abs(side), aim), dir: v, turn: Math.sign(side) || 1, power: (speed - 0.35) / 4.2 });
 }
 
-const aimed = (f, aim) => (aim?.flips && aim.spin && f.flip && f.spin ? share(f, aim.spin / 360 / aim.flips) : f);
-
-/** zone: see ZONES; dir: swipe direction; turn: spin direction; power: 0..1. */
-export function makeFlight({ zone, dir, turn = 1, power, rate = rateFor(power) }) {
-  const f = { T: 1.32 + 0.38 * power, h: 1.25 + 0.75 * power, spin: 0, flip: 0, axis: null, lean: 0, power, turn, rate };
-  if (zone === 'spin' || zone === 'cork') { f.spin = turn * rate; f.lean = zone === 'cork' ? 58 : 0; return f; }
-  // Rolls the way you pushed it: sideways over an edge, lengthwise end over end.
-  f.axis = Math.abs(dir[0]) >= Math.abs(dir[1]) ? [0, Math.sign(dir[0]), 0] : [-Math.sign(dir[1]), 0, 0];
-  return share(f, zone === 'flip' ? 0 : power > 0.66 ? 1 : 0.5);
+/** zone: see ZONES; dir: swipe direction on the screen; turn: spin direction; power: 1 is all there is; the rest: see readSwipe. */
+export function makeFlight({ zone, dir, turn = 1, power: push, rate, stance = 'regular', switched = false, aim = null }) {
+  const power = clamp(push, 0, 1); const speed = rate || rateFor(power); const f = { T: 1.32 + 0.38 * power, h: 1.25 + 0.75 * power, spin: 0, flip: 0, axis: null, lean: 0, power, turn };
+  if (zone === 'spin' || zone === 'cork') { f.spin = turn * speed; f.lean = zone === 'cork' ? 58 : 0; return f; }
+  // Rolls the way you pushed it: sideways over an edge, lengthwise end over end. Riding switch, the board lies the other way round.
+  const across = Math.abs(dir[0]) >= Math.abs(dir[1]); const face = switched ? -1 : 1; f.axis = across ? [0, face * Math.sign(dir[0]), 0] : [-face * Math.sign(dir[1]), 0, 0];
+  if (zone === 'flip') { f.flip = Math.max(285, speed); return f; }
+  // The book has no turning triple over the toes, and end over end it turns only with one flip, by a full turn at the most.
+  const back = (dir[0] < 0) !== ((stance === 'goofy') !== switched); f.flips = across ? Math.min(back ? 3 : 2, flipsIn(push, aim?.spin && aim.flips)) : 1;
+  f.steps = across ? STEPS[f.flips] : STEPS[1].slice(0, 2); f.flip = f.steps.at(-1).rate; f.spin = turn * f.flip; f.T = f.steps.at(-1).t + 100 / f.flip;
+  return f;
 }
-
-// One flick has one lot of energy: the more it spins, the slower it flips.
-function share(f, turns) { f.flip = Math.max(285, f.rate / Math.hypot(1, turns)); f.spin = f.turn * f.flip * turns; return f; }
 
 export function pathOf(f, t) {
   const n = Math.max(12, Math.ceil(t * 120)); const p = [];
@@ -129,8 +162,8 @@ export function pathOf(f, t) {
   return withRates(p, 1);
 }
 
-/** The trick a flight is on its way to: its name at the first mark. */
-export function promise(f, opts) { const l = levels(f, 9)[f.lean ? 1 : 0]; return classify(pathOf(f, l.t), opts).id; }
+/** The trick a flight is on its way to: its name at the first mark with all its flips in. */
+export function promise(f, opts) { const l = f.steps ? f.steps.find((s) => s.flips === f.flips) : levels(f, 9)[f.lean ? 1 : 0]; return classify(pathOf(f, l.t), opts).id; }
 
 // ---- grabs ---------------------------------------------------------------
 
@@ -143,8 +176,8 @@ export function grabPoints({ w, h }, opts) {
 export class FlickInput {
   /**
    * on: { touch(), drag(points), allow(flight), launch(flight), land(jump), skip() },
-   * and for strokes that do not take off: weak(flight or null), short(flight): never
-   * comes round level, lost(): the system took the finger away.
+   * and for strokes that do not take off: weak(flight or null), and lost(): the
+   * system took the finger away.
    */
   constructor({ rig, surface, on, now = () => performance.now() / 1000 }) {
     this.kind = 'flick'; this.rig = rig; this.on = on; this.now = now; this.state = 'off'; this.storm = 1;
@@ -204,14 +237,11 @@ export class FlickInput {
     this.points = null; if (this.state === 'ready') this.on.lost?.();
   }
 
-  // A flight that never comes round level in time could only end in a crash, so it does not start.
-  #send(flight) {
-    if (!flight || this.on.allow?.(flight) === false) this.on.weak?.(flight); else if (!levels(flight).length) this.on.short?.(flight); else this.launch(flight);
-  }
+  #send(flight) { if (!flight || this.on.allow?.(flight) === false) this.on.weak?.(flight); else this.launch(flight); }
 
-  /** What a stroke would do, seen from the way the board is facing. */
-  read(points) { return this.#face(readSwipe(points, this.board, this.aim)); }
-  #face(f) { if (f?.axis && this.switched) f.axis = f.axis.map((v) => -v); return f; }
+  get #rider() { return { stance: this.stance, switched: this.switched, aim: this.aim }; }
+  /** What a stroke would do. */
+  read(points) { return readSwipe(points, this.board, this.#rider); }
 
   // Arrows flip, A and D spin, an arrow with A or D does both, Shift tips a
   // spin into a cork: hold for power, let go to send it. In the air an arrow
@@ -228,7 +258,7 @@ export class FlickInput {
     e.preventDefault();
     if (down && !e.repeat) { if (!this.hold) { this.hold = { at: this.now() }; this.on.touch?.(); } if (dir) this.hold.dir = dir; else this.hold.turn = turn; this.hold.cork = e.shiftKey; } else if (!down && this.hold) {
       const { dir: d, turn: r, cork, at } = this.hold; this.hold = null; const power = clamp((this.now() - at) / 0.8, 0.08, 1);
-      const f = this.#face(aimed(makeFlight({ zone: d ? (r ? 'both' : 'flip') : cork ? 'cork' : 'spin', dir: d, turn: r, power }), this.aim)); this.#send(f);
+      this.#send(makeFlight({ ...this.#rider, zone: d ? (r ? 'both' : 'flip') : cork ? 'cork' : 'spin', dir: d, turn: r, power }));
     }
   }
 
@@ -274,19 +304,27 @@ export class FlickInput {
 
 // ---- teaching ------------------------------------------------------------
 
+/** How hard to swipe for a trick, in words: '' when it hardly matters. */
+function forceFor(t) {
+  if (!t.flips) return t.spin > 720 ? 'hard' : '';
+  if (!t.spin || lengthwise(t)) return t.flips > 1 ? 'hard' : '';
+  // One flip and half a turn is on the way of every swipe over a foot.
+  return ['', t.spin > 180 ? 'gently' : '', 'hard', 'as hard as you can'][t.flips];
+}
+
 /**
- * The swipe for a trick: { way, side, off, from, to }. way is the direction of
- * the stroke, off how far from the middle of the board it passes, and from/to
- * are its ends, as spots on the board: half lengths from the middle, y toward
- * the top of the screen.
+ * The swipe for a trick: { way, side, off, from, to, force }. way is the
+ * direction of the stroke, off how far from the middle of the board it passes,
+ * and from/to are its ends, as spots on the board: half lengths from the
+ * middle, y toward the top of the screen.
  */
 export function strokeFor(id, { stance = 'regular', switched = false } = {}) {
-  const t = parseId(id); if (!t || id === 'air') return null;
+  const t = parseId(id); if (!t || id === 'air') return null; const force = forceFor(t);
   const mirrored = (stance === 'goofy') !== switched;
   const left = t.dir ? turnWord(t.dir, { stance, switched }) === 'left' : false;
   if (!t.flips) {
     const off = t.cork ? 0.655 : 1.02; const x = left ? -0.42 : 0.42;
-    return { way: left ? 'left' : 'right', side: '', off, from: [-x, off], to: [x, off] };
+    return { way: left ? 'left' : 'right', side: '', off, from: [-x, off], to: [x, off], force };
   }
   const way = { back: mirrored ? 'right' : 'left', front: mirrored ? 'left' : 'right', wild: 'down', tame: 'up' }[t.over];
   const v = { left: [-1, 0], right: [1, 0], up: [0, 1], down: [0, -1] }[way];
@@ -294,11 +332,12 @@ export function strokeFor(id, { stance = 'regular', switched = false } = {}) {
   const off = t.spin ? 0.39 : 0; const n = left ? [v[1], -v[0]] : [-v[1], v[0]];
   const half = v[0] ? 0.42 : 0.62; const at = (k) => [v[0] * half * k + n[0] * off, v[1] * half * k + n[1] * off];
   const side = !t.spin ? '' : n[1] > 0 ? 'top' : n[1] < 0 ? 'bottom' : n[0] > 0 ? 'right' : 'left';
-  return { way, side, off, from: at(-1), to: at(1) };
+  return { way, side, off, from: at(-1), to: at(1), force };
 }
 
-const FLIPS = ['', 'one flip', 'two flips', 'three flips'];
+export const FLIPS = ['', 'one flip', 'two flips', 'three flips'];
 const degreesOf = (t) => t.spin + 360 * t.flips;
+const lengthwise = (t) => t.over === 'wild' || t.over === 'tame';
 const OVER_A_FOOT = { top: 'over the top foot', bottom: 'over the bottom foot', left: 'along the left edge', right: 'along the right edge' };
 
 /** What a mark on the timing bar is called. */
@@ -308,10 +347,10 @@ export const markName = ({ deg, flips }) => (flips && deg === 360 * flips ? ['',
 export function howToFlick(id, opts = {}) {
   const t = parseId(id); if (!t) return '';
   if (id === 'air') return 'Tap the board to pop it, then tap again to land. No spin.';
-  const s = strokeFor(id, opts); const hard = t.flips > 1 || t.spin + 360 * t.flips > 720 ? ', hard' : '';
-  if (!t.flips) return `Swipe ${s.way} ${t.cork ? 'between the top foot and the nose' : 'across the top end'}${hard}. Tap to land on ${t.spin}.`;
-  if (t.spin) return `Swipe ${s.way} ${OVER_A_FOOT[s.side]}${hard}. Tap to land on ${degreesOf(t)}.`;
-  return `Swipe ${s.way}, right between the feet${hard}. Tap after ${FLIPS[t.flips] || `${t.flips} flips`}.`;
+  const s = strokeFor(id, opts); const force = s.force && `, ${s.force}`;
+  if (!t.flips) return `Swipe ${s.way} ${t.cork ? 'between the top foot and the nose' : 'across the top end'}${force}. Tap to land on ${t.spin}.`;
+  if (t.spin) return `Swipe ${s.way} ${OVER_A_FOOT[s.side]}${force}. Tap to land on ${degreesOf(t)}.`;
+  return `Swipe ${s.way} between the feet${force}. Tap after ${FLIPS[t.flips] || `${t.flips} flips`}.`;
 }
 
 /** What was wrong with a swipe for this trick, or '' when nothing was. */
@@ -323,9 +362,14 @@ export function swipeFault(f, id, opts = {}) {
   if (want.flips && want.spin && !got.spin) return 'No turn in that. Swipe over a foot, not between them.';
   if (want.flips && !want.spin && got.spin) return 'It turned as well as flipped. Swipe between the feet.';
   if (want.dir && got.dir && want.dir !== got.dir) return want.flips ? `It turned the wrong way. Swipe ${OVER_A_FOOT[s.side]}.` : `Wrong way round. Swipe ${s.way}.`;
-  if (!want.flips && want.spin >= 360 && want.cork !== !!f.lean) return want.cork ? 'Too flat. Swipe between the foot and the nose.' : 'It tipped into a cork. Swipe right at the end.';
-  return levels(f).some((l) => l.deg === degreesOf(want) && l.t < f.T) ? '' : `Swipe faster, to get it round to ${markName({ deg: degreesOf(want), flips: want.spin ? 0 : want.flips })}.`;
+  if (!want.flips && want.spin >= 360 && want.cork !== !!f.lean) return want.cork ? 'Too flat. Swipe between the foot and the nose.' : 'It tipped into a cork. Swipe across the very end.';
+  if (levels(f).some((l) => isMark(l, want) && l.t < f.T)) return '';
+  if (f.steps) return f.flips > want.flips ? `Too hard: that makes ${FLIPS[f.flips]}. Swipe more gently.` : `Swipe ${want.flips > 2 ? 'as hard as you can' : 'harder'}, for ${FLIPS[want.flips]}.`;
+  return `Swipe faster, to get it round to ${markName({ deg: degreesOf(want), flips: want.spin ? 0 : want.flips })}.`;
 }
+
+/** Whether a mark on the timing bar is the place to land this trick. want: see parseId. */
+export const isMark = (level, want) => level.flips === want.flips && level.deg === degreesOf(want);
 
 /** What to change next time. jump: what came of the last swipe. */
 export function coachFlick(jump, id, opts = {}) {

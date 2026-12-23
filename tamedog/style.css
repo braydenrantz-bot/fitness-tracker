@@ -115,6 +115,9 @@ svg{display:block}
 .guide .lane{stroke:var(--ink);stroke-width:15;opacity:.9}.guide .tip{stroke:var(--sun);stroke-width:6.5;paint-order:stroke}
 .guide .run{stroke:var(--sun);stroke-width:6.5;stroke-dasharray:100;animation:swipe 1.9s cubic-bezier(.5,0,.2,1) infinite}
 @keyframes swipe{0%{stroke-dashoffset:100}45%,100%{stroke-dashoffset:0}}
+.guide[data-force=gently] .run{animation-duration:2.6s}.guide[data-force=hard] .run{animation-name:swipehard}.guide[data-force^=as] .run{animation-name:swipehardest}
+@keyframes swipehard{0%,12%{stroke-dashoffset:100}32%,100%{stroke-dashoffset:0}}
+@keyframes swipehardest{0%,18%{stroke-dashoffset:100}26%,100%{stroke-dashoffset:0}}
 
 /* ---- flick gauge ---- */
 .gauge{position:absolute;left:50%;bottom:calc(24px + var(--sb,0px));transform:translateX(-50%);width:min(430px,calc(100% - 36px));padding:13px 18px 12px;border-radius:12px;background:var(--ink);color:var(--paper);pointer-events:none}
@@ -122,7 +125,7 @@ svg{display:block}
 .gauge .bar .snow{position:absolute;right:0;top:0;bottom:0;background:var(--paper)}
 .gauge .bar .win{position:absolute;top:0;bottom:0;background:color-mix(in srgb,var(--sun) 42%,transparent)}.gauge .bar .hot{position:absolute;top:0;bottom:0;background:var(--sun)}
 .gauge .needle{position:absolute;top:-5px;left:0;width:5px;height:36px;margin-left:-2.5px;border-radius:3px;background:var(--red);box-shadow:0 0 0 2.5px var(--paper);will-change:transform}
-.gauge ol{position:relative;height:19px;margin-top:7px;font:850 15px/19px Anybody,sans-serif;font-stretch:90%}.gauge li{position:absolute;transform:translateX(-50%);white-space:nowrap;opacity:.95}.gauge li.aim{color:var(--sun)}.gauge li.gone{opacity:.35}
+.gauge ol{position:relative;height:19px;margin-top:7px;font:850 15px/19px Anybody,sans-serif;font-stretch:90%}@media (max-width:359px){.gauge ol{font-size:12.500px;letter-spacing:-.01em}}.gauge li{position:absolute;transform:translateX(-50%);white-space:nowrap;opacity:.95}.gauge li.aim{color:var(--sun)}.gauge li.gone{opacity:.35}
 .gauge>div:last-child{position:relative}
 .gauge .word{position:absolute;left:50%;bottom:calc(100% + 13px);transform:translateX(-50%);display:none;align-items:baseline;gap:11px;padding:9px 17px 10px;border-radius:10px;background:var(--paper);color:var(--ink);box-shadow:0 0 0 2.5px var(--ink);white-space:nowrap;font-weight:600;font-size:18px;line-height:1.1}.gauge .word.on{display:flex}
 .gauge .word b{font-weight:600}.gauge .word.now,.gauge.held .word{animation:pop .16s cubic-bezier(.2,1.6,.4,1)}.gauge .word.now b,.gauge.held .word b{font:900 25px/1 Anybody,sans-serif;font-stretch:104%}

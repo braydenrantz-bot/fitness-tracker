@@ -86,7 +86,7 @@ export class Run {
 }
 
 /** The colour a finished run earns. A thumb is quicker to train than a throw, so flicking has its own. */
-export const GRADES = { throw: { lap: [0, 2500, 7000, 15000], chair: [0, 3000, 9000, 20000] }, flick: { lap: [0, 4000, 12000, 22000], chair: [0, 10000, 35000, 90000] } };
+export const GRADES = { throw: { lap: [0, 2500, 7000, 15000], chair: [0, 3000, 9000, 20000] }, flick: { lap: [0, 4000, 12000, 28000], chair: [0, 10000, 35000, 90000] } };
 export function gradeRun(mode, total, control = 'throw') {
   const t = GRADES[control][mode]; let i = 0; while (i < 3 && total >= t[i + 1]) i++;
   return { sign: ORDER[i], next: i < 3 ? t[i + 1] : null };

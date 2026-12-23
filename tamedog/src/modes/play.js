@@ -11,7 +11,7 @@ import { idealPath, withRates } from '../core/sim.js';
 import { FLOW_MAX, MONEY_MULT, NEW_TRICK, Run } from '../game/rules.js';
 import { LETTERS, Snow, dogLine, dogThrow, formAfter } from '../game/snow.js';
 import { ThrowInput } from '../input/throw.js';
-import { FlickInput, LATE, coachFlick, flightAt, heightAt, howToFlick, promise, strokeFor, swipeFault, timing } from '../input/flick.js';
+import { FLIPS, FlickInput, LATE, coachFlick, flightAt, heightAt, howToFlick, promise, strokeFor, swipeFault, timing } from '../input/flick.js';
 import { sharePoster } from '../platform/share.js';
 import { Results, SnowResult } from '../ui/results.js';
 import { Home } from '../ui/home.js';
@@ -38,7 +38,6 @@ export function nextTrick(tricks, skip = []) {
   return left.sort((a, b) => worth(a) - worth(b))[0] || ALL_IDS[Math.floor(Math.random() * ALL_IDS.length)];
 }
 
-const degrees = (id) => { const t = parseId(id); return t.spin + 360 * t.flips; };
 const icon = (name, size) => raw(ICONS[name].replace('<svg', `<svg width="${size}" height="${size}"`));
 
 export function Play(app, opts = {}) { return new Controller(app, opts); }
@@ -61,8 +60,7 @@ class Controller {
       touch: () => { this.#showOff(null); app.stage.nudge(-0.5); app.sound.play('grip'); },
       drag: (points) => this.#drag(points),
       allow: (f) => this.#allow(f),
-      weak: (f) => { if (!f) this.#hint('Swipe harder, right across the board.'); this.#undrag(); },
-      short: (f) => { const want = this.#want; this.#hint((want && swipeFault(f, want, this.#rider)) || 'Swipe faster, to get it all the way round.'); this.#undrag(); },
+      weak: (f) => { if (!f) this.#hint('Swipe harder, all the way across.'); this.#undrag(); },
       lost: () => this.#undrag(),
       skip: () => { if (!this.over && performance.now() - this.shownAt > 200) this.#advance(); },
       launch: (f) => this.#launch(f), land: (j) => this.#land(j),
@@ -221,6 +219,7 @@ class Controller {
     if (this.game) return [me ? 'Set a trick' : `${this.game.player.name}: set a trick`, 'Anything you land, they have to match.'];
     if (thrown) return ['Throw it', !n ? 'Hold it flat, screen up. Low and spinny beats high.' : n > 1 && this.app.d.grabs && !Object.values(this.app.d.tricks).some((t) => t.grabs?.length) ? 'Catch it with a finger on an edge of the glass and you get a grab.' : 'Whenever you are ready. A new trick each time builds flow.'];
     if (n === 2 && this.#grabs && !Object.values(this.app.d.tricks).some((t) => t.grabs?.length)) return ['Try a grab', 'Land with your finger on one of the names round the edge.'];
+    if (n === 4 && !Object.keys(this.app.d.tricks).some((id) => { const t = parseId(id); return t?.flips && t.spin; })) return ['Flip and turn', 'Swipe over a foot. Harder makes more flips, a later tap more turn.'];
     return ['Swipe the board', n > 1 ? 'Middle flips it, ends spin it. New tricks build flow.' : this.app.touch ? 'Through the middle flips it. Across an end spins it.' : 'Through the middle flips it, across an end spins it. Arrow keys, A and D work too.'];
   }
 
@@ -253,7 +252,8 @@ class Controller {
     const { app } = this; this.#clear(); this.phase = 'air'; this.#showOff(null); app.sound.play('launch', f?.power ?? 0.5); app.haptics.play('tap');
     if (!f) { this.after(2600, () => { if (this.phase === 'air') this.#ready(); }); return; } // a real throw: nobody is looking at the screen
     const want = this.#want; this.flight = f; this.prompt = null; this.tr = null; this.half = 0; this.el.classList.remove('deck'); app.stage.air(0.24);
-    this.gauge = new Gauge(f, { storm: this.input.storm, aim: want ? degrees(want) : null, only: !!this.lesson });
+    this.gauge = new Gauge(f, { storm: this.input.storm, aim: want && parseId(want), only: !!this.lesson });
+    if (f.steps && !this.lesson) this.gauge.say(FLIPS[f.flips].replace(/^./, (c) => c.toUpperCase())); // over a foot this is what the strength of a swipe decides
     this.ask.replaceChildren(); this.layer.replaceChildren(this.#grabs ? grabLabels(app.rig, this.#rider) : '', this.gauge.el); this.layout();
   }
 

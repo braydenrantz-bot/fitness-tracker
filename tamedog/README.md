@@ -31,6 +31,7 @@ their motion sensors on an `https` page, so to throw you need an https host.
 | Start a trick | Throw the phone, screen up | Swipe the board, or hold a key and let go |
 | Flip | Flick an edge or an end up | Swipe through the middle, or an arrow key |
 | Spin | Turn it like a steering wheel | Swipe across an end, or A and D |
+| Flip and turn | Both at once | Swipe over a foot, or an arrow with A or D: harder for more flips, a later tap for more turn |
 | Land | Catch it screen up | Tap when it comes round level, or press space |
 | Grab | Catch with a finger on an edge | Land by tapping the name of a grab, or with an arrow key |
 

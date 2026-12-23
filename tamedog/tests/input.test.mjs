@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FlickInput, LATE, coachFlick, flightAt, grabPoints, heightAt, howToFlick, judge, levels, makeFlight, markName, pathOf, readSwipe, strokeFor, swipeFault, timing, tolerance, windowsAt } from '../src/input/flick.js';
+import { FlickInput, LATE, coachFlick, flightAt, flipsIn, grabPoints, heightAt, howToFlick, judge, levels, makeFlight, markName, pathOf, readSwipe, strokeFor, swipeFault, timing, tolerance, windowsAt } from '../src/input/flick.js';
 import { ThrowInput } from '../src/input/throw.js';
-import { classify, gradeLanding, grabFrom, grabSpots, parseId, rating, trickName, ALL_IDS } from '../src/core/tricks.js';
+import { classify, gradeLanding, grabFrom, grabSpots, inBook, parseId, trickName, ALL_IDS } from '../src/core/tricks.js';
 import { Store } from '../src/platform/store.js';
 import { Pace } from '../src/platform/pace.js';
 import { simulateThrow } from '../src/core/sim.js';
@@ -29,10 +29,24 @@ test('swiping across the nose or tail spins it', () => {
   assert.equal(land(swipe(0.35, -1, -0.35, -1)).dir, 'bs');
 });
 
-test('over a foot it flips and turns, and near a foot it tips as it spins', () => {
-  for (const [y, id] of [[0.39, 'back1-fs-180'], [-0.39, 'back1-bs-180']]) assert.equal(land(swipe(0.4, y, -0.4, y, 200)).id, id);
-  assert.equal(land(swipe(0.4, 0.39, -0.4, 0.39, 100)).id, 'back1-fs-360', 'harder brings it all the way round');
+test('over a foot a harder swipe makes more flips and a later tap more turn, and near a foot it tips as it spins', () => {
+  // 160 px in this many ms: a gentle swipe, a hard one, and all there is.
+  const [GENTLE, HARD, ALL] = [240, 125, 70]; const marks = (x, y, ms, up) => { const f = up ? swipe(y, -x, y, x, ms) : swipe(x, y, -x, y, ms); return levels(f).map((l) => classify(pathOf(f, l.t)).id); };
+  assert.deepEqual(marks(0.4, 0.39, GENTLE), ['back1-fs-180', 'back1-fs-360', 'back1-fs-540']);
+  assert.deepEqual(marks(0.4, 0.39, HARD), ['back1-fs-180', 'back2-fs-180', 'back2-fs-360', 'back2-fs-540']);
+  assert.deepEqual(marks(0.4, 0.39, ALL), ['back1-fs-180', 'back2-fs-360', 'back3-fs-360', 'back3-fs-540']);
+  assert.deepEqual(marks(0.4, -0.39, HARD), ['back1-bs-180', 'back2-bs-180', 'back2-bs-360', 'back2-bs-540'], 'over the other foot it turns the other way');
+  assert.deepEqual(marks(-0.4, 0.39, ALL), ['front1-bs-180', 'front2-bs-180', 'front2-bs-360', 'front2-bs-540'], 'no triple turns in the book over the toes');
+  for (const ms of [GENTLE, HARD, ALL]) assert.deepEqual(marks(0.4, 0.39, ms, true), ['tame1-fs-180', 'tame1-fs-360'], 'end over end it turns with one flip');
   assert.equal(land(swipe(0.4, 0.65, -0.4, 0.65), 1).id, 'cork-fs-360');
+  // The easy one is there however hard you swipe, and there is time for it.
+  for (const ms of [GENTLE, HARD, ALL]) { const f = swipe(0.4, 0.39, -0.4, 0.39, ms); const [first, ...more] = levels(f); const w = windowsAt(f, first); assert.ok(first.t > 0.45 && w.fine > 0.045); for (const l of more) assert.ok(windowsAt(f, l).fine < w.fine && l.t < f.T); }
+});
+
+test('the number of flips the game has asked for reaches a little further', () => {
+  assert.deepEqual([0, 0.5, 0.6, 0.95, 1.05, 2].map((p) => flipsIn(p)), [1, 1, 2, 2, 3, 3]);
+  assert.deepEqual([flipsIn(0.6, 1), flipsIn(0.5, 2), flipsIn(1.05, 2), flipsIn(0.95, 3)], [1, 2, 2, 3], 'a near miss counts');
+  assert.deepEqual([flipsIn(0.7, 1), flipsIn(0.4, 2), flipsIn(1.2, 2), flipsIn(0.8, 3)], [2, 1, 3, 2], 'but only a near one');
 });
 
 test('goofy riders get mirrored names for the same swipe', () => {
@@ -46,7 +60,7 @@ test('harder swipes turn faster, and tiny ones do nothing', () => {
 });
 
 test('every level moment is a stomped landing with the promised degrees', () => {
-  for (const zone of ['flip', 'both', 'cork', 'spin']) for (const dir of SIDES) for (const turn of [1, -1]) for (const rate of [160, 300, 480, 700]) {
+  for (const zone of ['flip', 'both', 'cork', 'spin']) for (const dir of SIDES) for (const turn of [1, -1]) for (const rate of [160, 300, 480, 700, 760]) {
     const f = makeFlight({ zone, dir, turn, power: (rate - 150) / 560, rate });
     for (const l of levels(f)) {
       const r = classify(pathOf(f, l.t)); const what = `${JSON.stringify({ zone, dir, turn, rate })} at ${l.t.toFixed(2)} -> ${r.id}`;
@@ -55,27 +69,25 @@ test('every level moment is a stomped landing with the promised degrees', () => 
   }
 });
 
-test('every trick in the book can be flicked when the game asks for it', () => {
+test('every trick in the book can be flicked, whether or not the game asks for it', () => {
   // Real strokes only: straight lines across the screen, at human speeds.
   const strokes = []; for (const at of [0, 0.2, 0.34, 0.42, 0.5, 0.65, 1]) for (const L of [0.3, 0.45, 0.65, 0.9]) for (const ms of [70, 100, 160, 240]) for (const s of [1, -1]) for (const o of [1, -1]) { strokes.push(stroke(-s * L, o * at, s * L, o * at, ms), stroke(o * at, -s * L, o * at, s * L, ms)); }
   const missing = [];
-  for (const id of ALL_IDS) for (const stance of ['regular', 'goofy']) {
-    const aim = parseId(id);
-    const hit = strokes.some((p) => { const f = readSwipe(p, board, aim); return f && levels(f).some((l) => l.t < f.T && classify(pathOf(f, l.t), { stance }).id === id); });
-    if (!hit) missing.push(`${trickName(id)} (${stance})`);
+  for (const id of ALL_IDS) for (const stance of ['regular', 'goofy']) for (const aim of [parseId(id), null]) {
+    if (id === 'air' && !aim) continue; // a swipe always turns it over or round
+    const hit = strokes.some((p) => { const f = readSwipe(p, board, { aim, stance }); return f && levels(f).some((l) => l.t < f.T && classify(pathOf(f, l.t), { stance }).id === id); });
+    if (!hit) missing.push(`${trickName(id)} (${stance}${aim ? '' : ', not asked for'})`);
   }
   assert.deepEqual(missing, []);
 });
 
-test('without a request, a swipe still finds most of the book', () => {
+test('whatever you swipe, there is something to tap on, and only the biggest spins are not in the book', () => {
   const got = new Set();
-  for (const zone of ['flip', 'both', 'cork', 'spin']) for (const dir of SIDES) for (const turn of [1, -1]) for (let power = 0; power <= 1.001; power += 0.02) {
-    const f = makeFlight({ zone, dir, turn, power }); for (const l of levels(f)) if (l.t < f.T) got.add(classify(pathOf(f, l.t)).id);
+  for (const stance of ['regular', 'goofy']) for (const switched of [false, true]) for (const zone of ['flip', 'both', 'cork', 'spin']) for (const dir of SIDES) for (const turn of [1, -1]) for (let power = 0; power <= 1.2; power += 0.04) {
+    const f = makeFlight({ zone, dir, turn, power, stance, switched }); const on = levels(f).filter((l) => l.t < f.T); assert.ok(on.length, JSON.stringify({ zone, dir, power })); for (const l of on) got.add(classify(pathOf(f, l.t), { stance, switched }).id);
   }
-  const n = {}; for (const id of ALL_IDS) if (got.has(id)) n[rating(id)] = (n[rating(id)] || 0) + 1;
-  assert.deepEqual(n, { green: 4, blue: 18, black: 26, double: 6 }); assert.ok([...got].filter((id) => rating(id) === 'double').length >= 20, 'enough double blacks to keep going once the storm has closed the rest');
-  // Nothing absurd: one flick cannot do more than riders have really done.
-  for (const id of got) { const t = parseId(id); assert.ok(t.spin + 360 * t.flips <= 1980 && t.flips <= 3, trickName(id)); }
+  assert.deepEqual(ALL_IDS.filter((id) => !got.has(id)), ['air']);
+  assert.deepEqual([...got].filter((id) => !inBook(id)).sort(), ['cork-bs-1260', 'cork-fs-1260', 'spin-bs-1260', 'spin-fs-1260']);
 });
 
 test('timing decides the landing, and the game can say by how much you missed', () => {
@@ -118,39 +130,38 @@ test('best scores are kept apart for throwing and flicking', () => {
   const a = new Store(mem()); assert.equal(a.best('throw', 'lap', 900).record, true); assert.equal(a.best('flick', 'lap', 500).record, true); assert.equal(a.best('throw', 'lap', 800).record, false); assert.equal(a.data.best.flick.lap, 500);
 });
 
-test('the swipe drawn for every trick really does that trick, in every stance', () => {
-  const missed = [];
+test('the swipe drawn for every trick does that trick in every mode, for every rider', () => {
+  const missed = []; const SPEEDS = [300, 260, 220, 190, 160, 140, 120, 105, 90, 80, 70, 60];
   for (const id of ALL_IDS) for (const stance of ['regular', 'goofy']) for (const switched of [false, true]) {
     if (id === 'air') continue;
-    const opts = { stance, switched }; const s = strokeFor(id, opts); let ok = false;
-    for (const aim of [parseId(id), null]) for (const ms of [300, 220, 160, 120, 90, 70]) { // asked for or not
-      const f = readSwipe(stroke(...s.from, ...s.to, ms), board, aim); if (!f) continue; if (switched && f.axis) f.axis = f.axis.map((v) => -v);
-      if (!levels(f).some((l) => l.t < f.T && classify(pathOf(f, l.t), opts).id === id)) continue;
-      if (aim) { ok = true; assert.equal(swipeFault(f, id, opts), '', `${id}: nothing wrong with the right swipe`); }
-    }
-    if (!ok) missed.push(`${id} ${stance}${switched ? ' switch' : ''}`);
+    const opts = { stance, switched }; const s = strokeFor(id, opts); const works = (aim) => SPEEDS.filter((ms) => {
+      const f = readSwipe(stroke(...s.from, ...s.to, ms), board, { ...opts, aim }); const ok = !!f && levels(f).some((l) => l.t < f.T && classify(pathOf(f, l.t), opts).id === id);
+      if (f) assert.equal(!swipeFault(f, id, opts), ok, `${id} in ${ms} ms: the coach and the namer agree`); return ok;
+    });
+    const [asked, alone] = [works(parseId(id)), works(null)]; if (!alone.length) missed.push(`${id} ${stance}${switched ? ' switch' : ''}`);
+    // Asking for a trick only makes room for near misses. It never changes what a swipe that works does.
+    assert.ok(alone.every((ms) => asked.includes(ms)) && asked.length - alone.length <= 3, `${id}: ${alone} / ${asked}`);
   }
   assert.deepEqual(missed, []);
 });
 
-test('at any speed, a swipe for any trick either takes off with a mark to tap on or is handed back', () => {
+test('at any speed, a swipe for any trick takes off with a mark to tap on, or was too weak to be one', () => {
   let flown = 0; let back = 0;
-  for (const id of ALL_IDS.filter((x) => x !== 'air')) for (const stance of ['regular', 'goofy']) for (const switched of [false, true]) for (const ms of [40, 60, 90, 130, 180, 240, 320, 420, 560]) for (const long of [0.5, 0.75, 1, 1.4]) {
+  for (const id of ALL_IDS.filter((x) => x !== 'air')) for (const stance of ['regular', 'goofy']) for (const switched of [false, true]) for (const ms of [40, 60, 90, 130, 180, 240, 320, 420, 560, 1500]) for (const long of [0.5, 0.75, 1, 1.4]) {
     const g = table(); const o = { stance, switched, grabs: true, aim: parseId(id) }; g.input.arm(o); const { from: [x0, y0], to: [x1, y1] } = strokeFor(id, { stance, switched }); const [mx, my] = [(x0 + x1) / 2, (y0 + y1) / 2];
     g.swipe(stroke(mx + (x0 - mx) * long, my + (y0 - my) * long, mx + (x1 - mx) * long, my + (y1 - my) * long, ms)); const what = `${trickName(id)}, ${stance}${switched ? ' switch' : ''}, ${ms} ms, length ${long}`; const f = g.input.flight;
-    if (g.input.state === 'ready') { back++; assert.ok(['weak', 'short'].includes(g.log.at(-1)), what); continue; }
+    if (g.input.state === 'ready') { back++; assert.equal(g.log.at(-1), 'weak', what); continue; }
     flown++; assert.equal(g.input.state, 'air', what); assert.ok(levels(f).length, `${what}: nothing to tap on`);
     for (let t = 0; t <= f.T + 0.3; t += 0.05) { const j = judge(f, t); assert.ok((j.landing || j.bail) && Number.isFinite(j.miss), `${what} at ${t.toFixed(2)}`); }
   }
   assert.ok(flown > 4000 && back > 100, `${flown} took off, ${back} did not`);
 });
 
-test('a swipe too slow for the trick says so, by finger and by key', () => {
-  const short = []; const g = table({ short: (f) => { short.push(swipeFault(f, 'back2-bs-540', READY)); } }); g.input.arm({ ...READY, aim: parseId('back2-bs-540') }); const { from, to } = strokeFor('back2-bs-540', READY);
-  g.swipe(stroke(...from, ...to, 430)); assert.equal(g.input.state, 'ready'); assert.equal(g.log.at(-1), 'short'); assert.match(short[0], /^Swipe faster, to get it round to /);
-  let t = 10; const log = []; const keys = new FlickInput({ rig, surface: win, on: { short: () => log.push('short'), launch: () => log.push('launch') }, now: () => t }); keys.arm({ ...READY, aim: parseId('back2-bs-540') });
-  key('ArrowLeft'); key('a'); t += 0.05; key('a', 'keyup'); assert.equal(keys.state, 'ready'); assert.deepEqual(log, ['short']);
-  key('ArrowLeft'); key('a'); t += 0.8; key('a', 'keyup'); assert.equal(keys.state, 'air'); keys.close();
+test('holding a key longer is a harder swipe', () => {
+  for (const [held, n, words] of [[0.2, 1, /^Swipe harder, for two flips\.$/], [0.6, 2, /^$/], [0.9, 3, /^Too hard: that makes three flips\. Swipe more gently\.$/]]) {
+    let t = 10; const keys = new FlickInput({ rig, surface: win, on: {}, now: () => t }); keys.arm(READY); key('ArrowLeft'); key('a'); t += held; key('a', 'keyup');
+    assert.equal(keys.state, 'air'); assert.equal(keys.flight.flips, n); assert.match(swipeFault(keys.flight, 'back2-fs-180', READY), words); keys.close(); win.handlers = {};
+  }
 });
 
 test('a swipe the system takes away is not a jump, and a second finger does not spoil one', () => {
@@ -163,10 +174,11 @@ test('a swipe the system takes away is not a jump, and a second finger does not 
 });
 
 test('the words for a swipe match the drawing', () => {
-  assert.equal(howToFlick('back1'), 'Swipe left, right between the feet. Tap after one flip.');
-  assert.equal(howToFlick('tame2'), 'Swipe up, right between the feet, hard. Tap after two flips.');
+  assert.equal(howToFlick('back1'), 'Swipe left between the feet. Tap after one flip.');
+  assert.equal(howToFlick('tame2'), 'Swipe up between the feet, hard. Tap after two flips.');
   assert.equal(howToFlick('spin-fs-360'), 'Swipe left across the top end. Tap to land on 360.');
   assert.equal(howToFlick('back1-bs-180'), 'Swipe left over the bottom foot. Tap to land on 540.');
+  assert.deepEqual(['back1-fs-540', 'back2-fs-180', 'back3-fs-360'].map((id) => howToFlick(id)), ['Swipe left over the top foot, gently. Tap to land on 900.', 'Swipe left over the top foot, hard. Tap to land on 900.', 'Swipe left over the top foot, as hard as you can. Tap to land on 1440.']);
   assert.match(howToFlick('spin-fs-360', { stance: 'goofy' }), /^Swipe right/);
   for (const id of ALL_IDS) assert.ok(howToFlick(id).length < 90, id);
   assert.deepEqual([{ deg: 360, flips: 1 }, { deg: 720, flips: 2 }, { deg: 540, flips: 1 }, { deg: 180, flips: 0 }, { deg: 0, flips: 0 }].map(markName), ['Flip', 'Double', '540', '180', 'Land']);
@@ -179,6 +191,8 @@ test('the coach says what was wrong: the swipe first, then the tap', () => {
   assert.match(swipeFault(go('flip', [0, 1], 1, 0.4), 'spin-bs-180', o), /That flipped/);
   assert.match(swipeFault(go('both', [-1, 0], 1, 0.4), 'back1', o), /turned as well as flipped/);
   assert.match(swipeFault(go('flip', [-1, 0], 1, 0.1), 'back2', o), /Swipe faster, to get it round to Double/);
+  assert.match(swipeFault(go('both', [-1, 0], 1, 0.3), 'back3-fs-360', o), /^Swipe as hard as you can, for three flips\.$/); assert.match(swipeFault(go('both', [-1, 0], 1, 0.7), 'back1-fs-540', o), /^Too hard: that makes two flips/);
+  assert.equal(swipeFault(go('both', [-1, 0], 1, 0.7), 'back1-fs-180', o), '', 'half a turn and one flip is on the way of them all');
   const f = go('flip', [-1, 0], 1, 0.7); const jump = (t, more) => ({ flight: f, res: classify(pathOf(f, t), o), ...judge(f, t), ...more }); const [one, two] = levels(f);
   assert.equal(coachFlick(jump(one.t), 'back1', o), 'That is the one.');
   assert.match(coachFlick(jump(two.t), 'back1', o), /go round too far\. Tap on Flip/); assert.match(coachFlick(jump(one.t), 'back2', o), /too soon\. Wait for Double/);
@@ -209,7 +223,7 @@ test('the grab written on a spot is the grab you get there, riding either way', 
 function table(over = {}) {
   const me = { t: 100, log: [], jump: null }; const surface = { on: {}, addEventListener(n, f) { this.on[n] = f; }, setPointerCapture() {} };
   const say = (n) => (...a) => { me.log.push(n); return over[n]?.(...a); };
-  me.input = new FlickInput({ rig, surface, on: { ...Object.fromEntries(['touch', 'drag', 'allow', 'launch', 'weak', 'short', 'lost', 'skip'].map((n) => [n, say(n)])), land: (j) => { me.log.push('land'); me.jump = j; } }, now: () => me.t }); me.input.map = board;
+  me.input = new FlickInput({ rig, surface, on: { ...Object.fromEntries(['touch', 'drag', 'allow', 'launch', 'weak', 'lost', 'skip'].map((n) => [n, say(n)])), land: (j) => { me.log.push('land'); me.jump = j; } }, now: () => me.t }); me.input.map = board;
   me.touch = (n, x, y, id = 1) => surface.on[`pointer${n}`]({ pointerId: id, x, y });
   me.swipe = (pts = stroke(0.45, 0, -0.45, 0)) => { const t0 = me.t; pts.forEach((p, i) => { me.t = t0 + p.t; me.touch(i ? 'move' : 'down', p.px, p.py); }); const e = pts.at(-1); me.touch('up', e.px, e.py); };
   return me;
