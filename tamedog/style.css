@@ -1,0 +1,8 @@
+@font-face{font-family:Anybody;src:url(assets/fonts/anybody.woff2) format("woff2");font-weight:100 900;font-stretch:50% 150%;font-display:block}
+@font-face{font-family:"TD wide";src:url(assets/fonts/black-wide.woff2) format("woff2");font-weight:900;font-display:block}
+@font-face{font-family:"TD mid";src:url(assets/fonts/black-mid.woff2) format("woff2");font-weight:900;font-display:block}
+@font-face{font-family:"TD snug";src:url(assets/fonts/black-snug.woff2) format("woff2");font-weight:900;font-display:block}
+@font-face{font-family:"TD tight";src:url(assets/fonts/black-tight.woff2) format("woff2");font-weight:900;font-display:block}
+@font-face{font-family:Barlow;src:url(assets/fonts/barlow-500.woff2) format("woff2");font-weight:500;font-display:swap}
+@font-face{font-family:Barlow;src:url(assets/fonts/barlow-600.woff2) format("woff2");font-weight:600;font-display:swap}
+@font-face{font-family:Barlow;src:url(assets/fonts/barlow-700.woff2) format("woff2");font-weight:700;font-display:swap}
