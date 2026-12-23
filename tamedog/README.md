@@ -21,11 +21,11 @@ https host and open it in Safari or Chrome.
 
 | | Throwing | Flicking |
 | --- | --- | --- |
-| Start a trick | Throw the phone, screen up | Swipe the board, or hold an arrow key or WASD |
-| Flip | Flick an edge or an end up | Swipe through the middle |
-| Spin | Turn it like a steering wheel | Swipe across an end, or Q and E |
+| Start a trick | Throw the phone, screen up | Swipe the board, or hold a key and let go |
+| Flip | Flick an edge or an end up | Swipe through the middle, or an arrow key |
+| Spin | Turn it like a steering wheel | Swipe across an end, or A and D |
 | Land | Catch it screen up | Tap when it comes round level, or press space |
-| Grab | Catch with a finger on an edge | Land by tapping an edge |
+| Grab | Catch with a finger on an edge | Land by tapping an edge, or with an arrow key |
 
 **Throw it over something soft, and keep it low.** Height never scores.
 
