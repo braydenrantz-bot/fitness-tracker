@@ -44,10 +44,10 @@ class Bot {
       if (find('feast') >= 0) { let b = 0, bs = -9; c[0].suitors.forEach((q, i) => { let v = 0; for (const t in q.traits) v += (TR[t].bad ? -1 : 1) * q.traits[t] + (h.traits[t] && !TR[t].bad ? 1 : 0); if (v > bs) { bs = v; b = i; } }); g.pick(0, { who: b }); this.secs += 10; continue; }
       if (hp < 0.32 && find('camp') < 0 && h.step >= 7 && g.retire()) break;
       if (find('camp') >= 0 && (hp < 0.6 || h.step === 9)) { g.pick(find('camp'), { do: hp < 0.75 ? 'rest' : 'forge' }); continue; }
-      if (find('event') >= 0 && hp < 0.5) { g.pick(find('event'), { choose: 1 }); continue; }
+      if (find('event') >= 0 && hp < 0.5) { if (!g.pick(find('event'), { choose: 1 })) g.pick(find('event'), { choose: 0 }); continue; }
       if (find('market') >= 0 && hp < 0.4) { const i = find('market'); g.pick(i, { buy: 3 }); g.pick(i, { leave: 1 }); continue; }
       let i = find('grudge') >= 0 && hp > 0.65 ? find('grudge') : find('elite') >= 0 && hp > 0.75 && this.r() < 0.6 ? find('elite') : -1; if (i < 0) i = (this.r() * c.length) | 0; const t = c[i].type; if ((t === 'elite' || t === 'grudge') && hp < 0.6) i = 0;
-      const o = { do: 'forge', choose: (this.r() * 2) | 0 }; if (c[i].type === 'market') o.leave = 1; g.pick(i, o); if (s.phase === 'fight') this.fight();
+      const o = { do: 'forge', choose: (this.r() * 2) | 0 }; if (c[i].type === 'market') o.leave = 1; if (!g.pick(i, o) && c[i].type === 'event') g.pick(i, { choose: 1 - o.choose }); if (s.phase === 'fight') this.fight();
     }
     if (n >= 80) throw new Error('stuck on the road'); const me = s.line[s.line.length - 1]; this.picks(); Object.assign(row, { step: me.step, fate: me.fate.how, by: me.fate.foe, turns: this.turns - row.turns, sec: Math.round(this.secs - row.t0) }); this.log.push(row); return row;
   }

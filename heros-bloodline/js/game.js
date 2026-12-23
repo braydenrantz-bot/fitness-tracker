@@ -105,14 +105,16 @@
         case 'feast': { const q = c.suitors[o.who]; if (q) this.wed(q); this.nextStep(); return []; }
         case 'camp': if (o.do === 'rest') this.heal(K.camp * (1 + (this.stats().camp || 0))); else this.give(o.do === 'forge' ? 'forge' : 'lesson'); this.nextStep(); return [];
         case 'market': { if (o.leave) { this.nextStep(); return []; } const w = c.wares[o.buy]; if (!w || w.sold || s.gold < w.cost) return null; s.gold -= w.cost; w.sold = true; if (w.kind === 'heal') this.heal(0.4); else this.give(w.kind, { plus: 1 }); return []; }
-        case 'event': { const e = HB.EVENTS.find((q) => q.id === c.id), a = e && e.a[o.choose]; if (!a) return null; const out = []; let brawl = null; for (const fx of a.fx) brawl = this.happen(fx, out) || brawl; if (brawl) { this.startFight(brawl); return out; } if (h.hp <= 0) h.hp = 1; this.nextStep(); return out; }
+        case 'event': { const e = HB.EVENTS.find((q) => q.id === c.id), a = e && e.a[o.choose]; if (!a || this.price(a.fx) > s.gold) return null; const out = []; let brawl = null; for (const fx of a.fx) brawl = this.happen(fx, out) || brawl; if (brawl) { this.startFight(brawl); return out; } if (h.hp <= 0) h.hp = 1; this.nextStep(); return out; }
       }
       return null;
     }
+    /* What a choice costs up front, in gold */
+    price(fx) { return R(fx.reduce((n, f) => n + (f.gold < 0 ? -f.gold : 0), 0) * K.gold * Math.pow(K.goldUp, Math.max(0, this.s.hero.region)) * 2.2); }
     happen(fx, out) { // one result of a choice on the road
       const s = this.s, h = s.hero, unit = K.gold * Math.pow(K.goldUp, h.region) * 2.2;
       if (fx.luck) return this.happen(fx.luck[this.rnd() < 0.55 ? 0 : 1], out);
-      if (fx.gold) { const v = fx.gold > 0 ? this.earn(unit * fx.gold) : -Math.min(s.gold, R(-unit * fx.gold)); if (v < 0) s.gold += v; out.push(['gold', v]); }
+      if (fx.gold) { const v = fx.gold > 0 ? this.earn(unit * fx.gold) : -Math.min(s.gold, R(-unit * fx.gold)); if (v < 0) s.gold += v; if (v) out.push(['gold', v]); }
       if (fx.hp) { const v = -Math.min(h.hp - 1, R(this.maxHp() * -fx.hp)); h.hp += v; if (v) out.push(['hp', v]); }
       if (fx.max) { const a = this.maxHp(); h.more += fx.max; const v = this.maxHp() - a; h.hp += v; out.push(['max', v]); }
       if (fx.heal) out.push(['hp', this.heal(fx.heal)]);
@@ -240,7 +242,7 @@
         ev.push({ e: 'set', foe: i, blk: q.blk });
       }
       if (h.hp > 0 && f.rot > 0 && alive().length) { const v = Math.min(h.hp, f.rot); h.hp -= v; f.rot = f.rot > 2 ? Math.floor(f.rot / 2) : 0; ev.push({ e: 'rotted', n: v, hp: h.hp }); if (h.hp <= 0 && h.revs < (m.rev || 0)) { h.revs++; h.hp = R(max / 3); ev.push({ e: 'rise', hp: h.hp }); } }
-      if (h.hp <= 0) { ev.push({ e: 'dead' }); this.die(killer === null ? 0 : killer); return ev; }
+      if (h.hp <= 0) { ev.push({ e: 'dead' }); this.die(killer === null ? Math.max(0, f.foes.findIndex((q) => q.hp > 0)) : killer); return ev; }
       if (!alive().length) { ev.push({ e: 'won' }); this.win(ev); return ev; }
       f.foes.forEach((q) => { if (q.hp > 0) this.plan(q); }); f.blk = R(f.blk * Math.min(1, m.keep || 0)); this.newTurn(); if (!f.foes[f.target] || f.foes[f.target].hp <= 0) f.target = f.foes.findIndex((q) => q.hp > 0); return ev;
     }
@@ -285,7 +287,7 @@
       s.line.push({ gen: s.gen, name: h.name, look: h.look, traits: h.traits, age: old, fate, region: h.region, step: h.step, mate: h.mate ? { name: h.mate.name, look: h.mate.look } : null, won: h.won, freed: h.freed, settled: h.settled || null, renown: h.renown });
       if (h.region >= 0 && h.region < 10 && h.freed === undefined && h.step >= 4) s.know[h.region]++;
       const kids = this.kids(h), opts = []; for (const c of h.carved.slice().sort((a, b) => b.n / this.faceSize(b.t, r) - a.n / this.faceSize(a.t, r))) if (opts.length < 4) opts.push(c); while (opts.length < 3) { const c = this.draw('forge', 1)[0]; if (fate.how === 'fell' && h.step < 4 && c.t !== 'f') c.n = Math.max(1, c.n - 1); if (!opts.some((q) => q.t === c.t)) opts.push(c); }
-      this.breed(kids); s.queue = []; for (let i = 0; i < (s.owed || 0); i++) this.give('virtue'); s.owed = 0; s.queue.unshift({ kind: 'mark', opts, left: Math.min(marks, opts.length) }); s.phase = 'legacy'; this.songs();
+      this.breed(kids); const back = s.queue.filter((q) => q.back); s.queue = []; for (let i = 0; i < (s.owed || 0); i++) this.give('virtue'); s.owed = 0; s.queue.push(...back); s.queue.unshift({ kind: 'mark', opts, left: Math.min(marks, opts.length) }); s.phase = 'legacy'; this.songs();
     }
     breed(kids) {
       const s = this.s, h = s.hero, out = [], names = new Set([h.name]), n = Math.max(2, kids);
@@ -315,11 +317,16 @@
     canCarve() { const s = this.s; return s.phase === 'hall' && s.freed >= 1 && s.carver !== s.gen; }
     carve() { const s = this.s, c = this.carverCost(); if (!this.canCarve() || s.queue.length || s.gold < c) return false; s.gold -= c; s.carver = s.gen; s.queue.push({ kind: 'mark', paid: 1, left: 1, opts: this.draw('forge', 3, { at: Math.min(9, s.freed) }) }); return true; }
     static load(d) {
-      if (!d || typeof d !== 'object' || d.v !== HB.VERSION || !Array.isArray(d.dice) || d.dice.length < 5 || d.dice.length > 7 || !d.dice.every((q) => Array.isArray(q) && q.length === 6 && q.every((f) => f && HB.FACE[f.t] && Number.isFinite(f.n)))) throw new Error('not a save');
-      if (!['hall', 'road', 'fight', 'legacy', 'heirs', 'end'].includes(d.phase) || !d.hero || typeof d.hero.name !== 'string' || !Number.isFinite(d.gen) || !Number.isFinite(d.gold) || !Number.isFinite(d.r) || !Array.isArray(d.line) || !Array.isArray(d.queue)) throw new Error('not a save');
-      const known = (o, by) => Object.keys(o || {}).every((k) => by[k]); if (![d.hero, ...(d.heirs || [])].every((h) => h.look && known(h.traits, TR)) || !known(d.hero.lessons, LS) || !known(d.virtues, VT) || !known(d.hall, HL) || !Object.values(d.hero.gear || {}).every((g) => !g || GR[g.id])) throw new Error('from another version');
-      if ((d.phase === 'fight' && !(d.fight && d.fight.foes.every((f) => FOE[f.id]) && d.hero.dice)) || (d.phase === 'road' && !d.road)) throw new Error('not a save');
+      const bad = (why) => { throw new Error(why); }, own = (o, k) => Object.prototype.hasOwnProperty.call(o, k), known = (o, by) => Object.keys(o || {}).every((k) => own(by, k) && Number.isFinite(o[k])), int = (v, a, b) => Number.isInteger(v) && v >= a && v <= b;
+      if (!d || typeof d !== 'object' || d.v !== HB.VERSION) bad('not a save');
+      const face = (f) => f && own(HB.FACE, f.t) && Number.isFinite(f.n), dice = (q) => Array.isArray(q) && q.length >= 5 && q.length <= 7 && q.every((z) => Array.isArray(z) && z.length === 6 && z.every(face)), look = (l) => l && Object.keys(GENE).every((k) => int(l[k], 0, GENE[k] - 1)), gear = (g) => !g || (own(GR, g.id) && Number.isFinite(g.lv)), text = (t) => typeof t === 'string' && t.length < 60;
+      if (!dice(d.dice) || !d.hero || !text(d.hero.name) || !text(d.house) || !text(d.id) || !int(d.colour, 0, HB.COLOURS.length - 1) || !int(d.crest, 0, HB.CRESTS.length - 1) || !int(d.freed, 0, 10) || !int(d.rank, 0, HB.RANKS.length - 1) || !int(d.gen, 1, 9999) || !(d.gold >= 0) || !Number.isFinite(d.gold) || !Number.isFinite(d.r) || !Number.isFinite(d.acts) || !Array.isArray(d.line) || !Array.isArray(d.queue) || !['hall', 'road', 'fight', 'legacy', 'heirs', 'end'].includes(d.phase)) bad('not a save');
       for (const k of ['fell', 'know']) if (!Array.isArray(d[k])) d[k] = new Array(11).fill(0); for (const k of ['heirs', 'nem', 'songs', 'ends']) if (!Array.isArray(d[k])) d[k] = []; for (const k of ['n', 'tips', 'seen']) if (!d[k] || typeof d[k] !== 'object') d[k] = {};
+      if (![d.hero, ...d.heirs].every((h) => h && text(h.name) && look(h.look) && known(h.traits, TR)) || !known(d.hero.lessons, LS) || !known(d.virtues, VT) || !known(d.hall, HL) || !Object.values(d.hero.gear || {}).every(gear) || !d.nem.every((n) => n && own(FOE, n.foe) && int(n.region, 0, 9) && gear(n.gear)) || !Object.keys(d.seen).every((k) => own(FOE, k))) bad('from another version');
+      if (!d.line.every((l) => l && text(l.name) && look(l.look) && known(l.traits, TR) && l.fate && int(l.region, -1, 10) && (!l.fate.foe || own(FOE, l.fate.foe)) && (!l.fate.lost || own(GR, l.fate.lost)) && (!l.mate || look(l.mate.look)))) bad('not a save');
+      const opt = { lesson: (o) => own(LS, o), virtue: (o) => own(VT, o), gear: (o) => o && gear(o), forge: face, mark: face }; if (!d.queue.every((q) => q && own(opt, q.kind) && Array.isArray(q.opts) && q.opts.length && q.opts.every(opt[q.kind]))) bad('not a save');
+      const out = ['road', 'fight'].includes(d.phase); if (out && (!int(d.hero.region, 0, 10) || !dice(d.hero.dice) || !int(d.hero.step, 1, HB.STEPS))) bad('not a save'); if (d.phase === 'end' && !own(HB.ENDS, d.end)) bad('not a save'); if (d.phase === 'heirs' && !d.heirs.length) bad('not a save');
+      if ((d.phase === 'fight' && !(d.fight && Array.isArray(d.fight.dice) && d.fight.foes.length && d.fight.foes.every((f) => own(FOE, f.id) && f.does))) || (d.phase === 'road' && !(d.road && d.road.cards && d.road.cards.length))) bad('not a save');
       return new Game({ s: d });
     }
   }
