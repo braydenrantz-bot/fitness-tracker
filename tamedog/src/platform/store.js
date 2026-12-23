@@ -15,7 +15,7 @@ const fresh = () => ({
   tricks: {}, // id -> { n, stomped, sw, grabs: [], first }
   best: { throw: { lap: 0, chair: 0 }, flick: { lap: 0, chair: 0 } },
   topTrick: null, // { id, points, grab, switched }
-  stats: { throws: 0, landed: 0, bails: 0, degrees: 0, flips: 0, runs: 0, dogWins: { puppy: 0, good: 0, bad: 0 } },
+  stats: { throws: 0, landed: 0, bails: 0, degrees: 0, flips: 0, runs: 0, dogWins: { puppy: 0, good: 0, bad: 0 }, dogForm: { puppy: 0, good: 0, bad: 0 } },
   pass: null, passes: 0,
   name: '',
   seen: {}, // one-time hints

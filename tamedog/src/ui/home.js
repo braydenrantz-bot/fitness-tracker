@@ -38,7 +38,7 @@ export function Home(app, { hello = false } = {}) {
       tool('dials', 'Settings', ctl === 'throw' ? 'Throwing' : 'Flicking', () => app.show(Settings))));
 
   const dog = h('button.mascot', { 'aria-label': 'Pet the dog', 'data-hush': true });
-  let mood = 'still'; const draw = () => dog.replaceChildren(h('span', raw(dogSVG({ mood, label: 'Tamedog, a St. Bernard in goggles' })))); draw();
+  let mood = 'still'; const draw = () => dog.replaceChildren(h('span', raw(dogSVG({ mood, light: app.stage.palette.light })))); draw();
   let bubble = null; let timer = 0; let last = -1; let naps = 0;
   const say = (text, m) => { clearTimeout(timer); bubble?.remove(); mood = m; draw(); bubble = h('div.bubble', text); el.append(bubble); place(); timer = setTimeout(() => { bubble?.remove(); bubble = null; mood = 'still'; draw(); nap(); }, 3600); };
   const nap = () => { clearTimeout(naps); naps = setTimeout(() => { if (!bubble) { mood = 'asleep'; draw(); } }, 26000); };

@@ -54,7 +54,7 @@ const goggles = (up) => {
 
 const headSVG = (mood, gog) => `
   <g class="ear l"><path d="${HEAD.earL}" fill="${C.deep}"/></g><g class="ear r"><path d="${HEAD.earR}" fill="${C.deep}"/></g>
-  <path d="${HEAD.skull}" fill="${C.white}"/><path d="${HEAD.patchL}" fill="${C.rust}"/><path d="${HEAD.patchR}" fill="${C.rust}"/>
+  <path d="${HEAD.skull}" fill="${C.white}" stroke="${C.shade}" stroke-width="3"/><path d="${HEAD.patchL}" fill="${C.rust}"/><path d="${HEAD.patchR}" fill="${C.rust}"/>
   ${brow(76, mood)}${brow(124, mood)}${eye(76, mood)}${eye(124, mood)}
   <path d="${HEAD.muzzle}" fill="${C.white}"/><path d="${HEAD.jowls}" fill="${C.shade}"/>
   ${mouth(mood)}
@@ -87,14 +87,17 @@ const collarSVG = `
 const cardSVG = (text) => `<g class="card"><path d="M156 206L172 150" stroke="#8b5a2f" stroke-width="7" stroke-linecap="round"/><rect x="138" y="86" width="84" height="66" rx="7" transform="rotate(8 180 119)" fill="${C.white}" stroke="${C.ink}" stroke-width="4"/>
   <text x="180" y="134" text-anchor="middle" transform="rotate(8 180 119)" font-family="Anybody, sans-serif" font-weight="900" font-size="42" fill="${C.ink}">${text}</text></g>`;
 
-/** Full figure. mood: still | wide | stoked | wince | asleep */
-export function dogSVG({ mood = 'still', goggles: gog = 'up', card = '', cls = '', label = 'Tamedog, a St. Bernard in goggles' } = {}) {
-  return `<svg class="dog ${cls} mood-${mood}" viewBox="${card ? '20 4 216 242' : '20 4 176 242'}" role="img" aria-label="${label}"><g class="torso">${bodySVG}${collarSVG}</g><g class="head">${headSVG(mood, gog)}</g>${card ? cardSVG(card) : ''}</svg>`;
+// The light he is standing in: every ink times a colour.
+const lit = (svg, by) => (by ? svg.replace(/#[0-9a-f]{6}\b/gi, (c) => `#${by.map((k, i) => Math.round(Math.min(255, parseInt(c.slice(1 + i * 2, 3 + i * 2), 16) * k)).toString(16).padStart(2, '0')).join('')}`) : svg);
+
+/** Full figure. mood: still | wide | stoked | wince | asleep; light: [r, g, b] shares of daylight */
+export function dogSVG({ mood = 'still', goggles: gog = 'up', card = '', cls = '', label = 'Tamedog, a St. Bernard in goggles', light = null } = {}) {
+  return lit(`<svg class="dog ${cls} mood-${mood}" viewBox="${card ? '20 4 216 242' : '20 4 176 242'}" role="img" aria-label="${label}"><g class="torso">${bodySVG}${collarSVG}</g><g class="head">${headSVG(mood, gog)}</g>${card ? cardSVG(card) : ''}</svg>`, light);
 }
 
 /** Head only, for speech bubbles, icons and scoreboards. */
 export function dogHeadSVG({ mood = 'still', goggles: gog = 'up', cls = '' } = {}) {
-  return `<svg class="dog-head ${cls} mood-${mood}" viewBox="26 10 148 126" aria-hidden="true">${headSVG(mood, gog)}</svg>`;
+  return `<svg class="dog-head ${cls} mood-${mood}" viewBox="26 10 148 130" aria-hidden="true">${headSVG(mood, gog)}</svg>`;
 }
 
 /** One-ink head for boards and stamps: `on` prints, `off` is the bare board. */

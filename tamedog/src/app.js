@@ -26,6 +26,10 @@ export class App {
     this.pace = new Pace((share) => { stage.sharp = share; stage.resize(rig.w, rig.h); });
     // First touch wakes the sound; every button ticks.
     window.addEventListener('pointerdown', () => { this.sound.wake(); this.sound.wind(this.store.data.sound && !this.quietAir); }, { capture: true });
+    // A screen only answers presses that began on it, and not in its first moment: the
+    // tap that closed the last one must not go through to a button on this one.
+    ui.addEventListener('pointerdown', (e) => { this.pressAt = performance.now(); this.pressBy = e.pointerType; }, { capture: true });
+    ui.addEventListener('click', (e) => { if (!e.detail) return; if (this.pressAt < this.shownAt || (this.pressBy === 'touch' && performance.now() - this.shownAt < 350)) { e.stopImmediatePropagation(); e.preventDefault(); } }, { capture: true });
     ui.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b && !b.dataset.hush) this.sound.play(b.classList.contains('round') ? 'back' : 'tap'); });
     window.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') { const p = rig.local(e); stage.tilt = [(p.x / rig.w) * 2 - 1, 1 - (p.y / rig.h) * 2]; } });
     rig.onLayout = () => this.layout();
@@ -44,7 +48,7 @@ export class App {
     this.stage.setSky(sky); this.wear(board); this.stage.setStance(stance);
     const p = SKIES[sky] || SKIES.bluebird; const s = this.rig.el.style;
     s.setProperty('--ink', p.ink); s.setProperty('--paper', p.paper); s.setProperty('--shade', p.snow[1]); s.setProperty('--cast', p.snow[2]); s.setProperty('--deep', p.sky[0]); s.setProperty('--behind', p.sky[1]);
-    s.setProperty('--hud', contrast(p.paper, p.sky[1]) > contrast(p.ink, p.sky[1]) ? p.paper : p.ink); // pale skies need dark lettering
+    const pale = contrast(p.paper, p.sky[1]) < contrast(p.ink, p.sky[1]); s.setProperty('--hud', pale ? p.ink : p.paper); s.setProperty('--lit', pale ? '#d93721' : '#ffc22e'); // pale skies need dark lettering
     document.body.style.background = p.sky[0];
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', p.sky[0]);
   }
@@ -65,7 +69,7 @@ export class App {
     this.stage.switched = false; this.stage.hidden = false;
     this.screen = null;
     const s = make(this, ...args);
-    this.screen = s;
+    this.screen = s; this.shownAt = performance.now();
     this.ui.insertBefore(s.el, this.toasts);
     s.enter?.(); this.layout();
     // Send keyboard and screen-reader focus to the new screen, quietly.
@@ -91,11 +95,11 @@ export class App {
 
   /** Start a mode. iPhones only hand over the sensors from a tap, so ask here. */
   async play(opts) {
-    if (this.control === 'throw' && this.motion.status !== 'live') {
+    if ((opts.control || this.control) === 'throw' && this.motion.status !== 'live') {
       if (this.starting) return; this.starting = true; // the question may sit there for a while
       const ok = await this.motion.start(); this.starting = false;
       if (this.motion.status === 'tap') { this.toast('Tap once more to allow motion.', 'dials'); return; }
-      if (!ok) this.toast('No motion sensor, so you are flicking for now.', 'dials');
+      if (!ok) { this.toast('No motion sensor, so you are flicking for now.', 'dials'); opts = { ...opts, control: 'flick' }; }
     }
     this.show(this.Play, opts);
   }

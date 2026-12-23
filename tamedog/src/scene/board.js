@@ -3,7 +3,7 @@
 // Axes: x across (right edge +), y up through the top sheet, z along, nose at -z.
 
 import {
-  BufferGeometry, CanvasTexture, Color, Euler, Float32BufferAttribute, Group, Matrix4, Mesh, MeshPhysicalMaterial, MeshStandardMaterial,
+  BackSide, BufferGeometry, CanvasTexture, Color, Euler, Float32BufferAttribute, Group, Matrix4, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial,
   Quaternion, SRGBColorSpace, LinearMipmapLinearFilter, DoubleSide, Vector3,
 } from '../../vendor/three.js';
 
@@ -12,6 +12,7 @@ const TIP = 0.176; // half width where nose and tail are widest
 const WAIST = 0.148;
 const CONTACT = 0.8;
 const THICK = 0.0135;
+const GLOSS = 0.16; // the most that reflections may add to the graphics
 export const ASPECT = LEN / (TIP * 2); // of the graphics canvas
 
 function halfWidth(s) {
@@ -88,112 +89,136 @@ function deckGeometry() {
   };
 }
 
-// A thick curved sheet from a function of (u, v), for bindings.
-function shell(f, nu, nv, t) {
-  const b = new Builder();
-  const uv = () => [0, 0];
-  const outer = []; const inner = [];
+const lerp = (a, b, t) => a + (b - a) * t;
+const ease = (t) => { const k = Math.min(1, Math.max(0, t)); return k * k * (3 - 2 * k); };
+const none = () => [0, 0];
+
+/**
+ * A curved sheet of thickness t from a function of (u, v). `off` lifts it off
+ * that surface, and `keep(i, j)` can leave cells out, for windows.
+ */
+function shell(f, nu, nv, t, { off = 0, keep = () => true } = {}) {
+  const b = new Builder(); const sides = [[], []];
   for (let j = 0; j <= nv; j++) {
-    const o = []; const n = [];
     for (let i = 0; i <= nu; i++) {
-      const p = f(i / nu, j / nv);
-      const e = 1e-3;
+      const p = f(i / nu, j / nv); const e = 1e-3;
       const a = f(Math.min(1, i / nu + e), j / nv); const a0 = f(Math.max(0, i / nu - e), j / nv);
       const c = f(i / nu, Math.min(1, j / nv + e)); const c0 = f(i / nu, Math.max(0, j / nv - e));
       const du = a.map((v, k) => v - a0[k]); const dv = c.map((v, k) => v - c0[k]);
-      const m = [du[1] * dv[2] - du[2] * dv[1], du[2] * dv[0] - du[0] * dv[2], du[0] * dv[1] - du[1] * dv[0]];
-      const l = Math.hypot(...m) || 1;
-      o.push(p.map((v, k) => v + (m[k] / l) * t * 0.5));
-      n.push(p.map((v, k) => v - (m[k] / l) * t * 0.5));
+      const m = [du[1] * dv[2] - du[2] * dv[1], du[2] * dv[0] - du[0] * dv[2], du[0] * dv[1] - du[1] * dv[0]]; const l = Math.hypot(...m) || 1;
+      sides.forEach((s, k) => s.push(p.map((v, q) => v + (m[q] / l) * (off + (k ? -t : t) / 2))));
     }
-    outer.push(o); inner.push(n);
   }
-  b.strip(outer, { flip: true, uv }).strip(inner, { flip: false, uv });
-  // close the rim
-  b.strip([outer[0], inner[0]], { flip: true, uv });
-  b.strip([outer[nv], inner[nv]], { flip: false, uv });
-  b.strip(outer.map((r, j) => [r[0], inner[j][0]]), { flip: false, uv });
-  b.strip(outer.map((r, j) => [r[nu], inner[j][nu]]), { flip: true, uv });
+  const at = (i, j) => j * (nu + 1) + i; const on = (i, j) => i >= 0 && j >= 0 && i < nu && j < nv && keep(i, j);
+  sides.forEach((s) => { const base = b.p.length / 3; s.forEach((v) => { b.p.push(...v); b.uv.push(0, 0); }); for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) if (on(i, j)) b.i.push(...[at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)].map((k) => base + k)); });
+  // Close every open edge: the rim, and round the windows.
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+    if (!on(i, j)) continue;
+    for (const [di, dj, p, q] of [[-1, 0, at(i, j), at(i, j + 1)], [1, 0, at(i + 1, j), at(i + 1, j + 1)], [0, -1, at(i, j), at(i + 1, j)], [0, 1, at(i, j + 1), at(i + 1, j + 1)]]) if (!on(i + di, j + dj)) b.strip([[sides[0][p], sides[1][p]], [sides[0][q], sides[1][q]]], { uv: none });
+  }
   return b.build();
 }
 
-const lerp = (a, b, t) => a + (b - a) * t;
+/** Outline of a rounded plate from x0 to x1, w either side. The heel end can be a full half circle. */
+function pebble(x0, x1, w, r, heel = r) {
+  const out = []; const arc = (cx, cz, q, a0, a1, n) => { for (let i = 0; i <= n; i++) { const a = lerp(a0, a1, i / n) * Math.PI; out.push([cx + q * Math.cos(a), cz + q * Math.sin(a)]); } };
+  arc(x1 - r, w - r, r, 0, 0.5, 5); arc(x0 + heel, w - heel, heel, 0.5, 1, 9); arc(x0 + heel, heel - w, heel, 1, 1.5, 9); arc(x1 - r, r - w, r, 1.5, 2, 5);
+  return out.filter((p, i) => Math.hypot(p[0] - out[(i + 1) % out.length][0], p[1] - out[(i + 1) % out.length][1]) > 1e-5);
+}
 
-/** Join geometries, each moved by its matrix. */
+/** A solid plate with that outline, its top edge taken off. */
+function plate(out, y0, y1, cut = 0.002) {
+  const n = out.length; const cx = out.reduce((a, p) => a + p[0], 0) / n; const cz = out.reduce((a, p) => a + p[1], 0) / n; const size = Math.min(...out.map((p) => Math.hypot(p[0] - cx, p[1] - cz)));
+  const loop = (k, y) => [...out, out[0]].map(([x, z]) => [cx + (x - cx) * k, y, cz + (z - cz) * k]); const k = 1 - cut / size;
+  return new Builder().strip([loop(1, y0), loop(1, y1 - cut)], { uv: none }).strip([loop(1, y1 - cut), loop(k, y1)], { uv: none }).strip([loop(k, y1), loop(0, y1)], { uv: none }).build();
+}
+
+/** Join geometries, each moved by its matrix. A third entry marks which part each point belongs to. */
 export function merge(list) {
-  const p = []; const n = []; const uv = []; const idx = []; const v = new Vector3();
-  for (const [g, m] of list) {
+  const p = []; const n = []; const uv = []; const idx = []; const part = []; const v = new Vector3();
+  for (const [g, m, k = 0] of list) {
     const base = p.length / 3; const P = g.attributes.position; const N = g.attributes.normal;
     for (let i = 0; i < P.count; i++) {
       v.fromBufferAttribute(P, i); if (m) v.applyMatrix4(m); p.push(v.x, v.y, v.z);
       v.fromBufferAttribute(N, i); if (m) v.transformDirection(m); n.push(v.x, v.y, v.z);
-      uv.push(0, 0);
+      uv.push(0, 0); part.push(g.userData.part?.[i] ?? k);
     }
     for (let i = 0; i < g.index.count; i++) idx.push(base + g.index.getX(i));
   }
   const o = new BufferGeometry();
   o.setAttribute('position', new Float32BufferAttribute(p, 3)); o.setAttribute('normal', new Float32BufferAttribute(n, 3)); o.setAttribute('uv', new Float32BufferAttribute(uv, 2));
-  o.setIndex(idx);
+  o.setIndex(idx); o.userData.part = part;
   return o;
 }
 
-/** One binding, heel toward -x, standing on y = 0: { frame: [...], accent: [...] } */
+// The parts of a binding, by colour.
+const FRAME = 0; const ACCENT = 1; const PAD = 2; const METAL = 3;
+
+/** One binding, heel toward -x, standing on y = 0. */
 function binding() {
-  const frame = []; const accent = [];
-  const HL = 0.132; const W = 0.052;
-  // Footbed: a rounded slab, higher at the sides.
-  frame.push(shell((u, v) => {
-    const x = lerp(-HL, HL * 0.98, v);
-    const k = u * 2 - 1;
-    const w = W * (1 - 0.10 * Math.pow(Math.abs(v * 2 - 1), 3)) * (v < 0.08 ? 0.8 + v * 2.5 : v > 0.92 ? 0.8 + (1 - v) * 2.5 : 1);
-    return [x, 0.012 + 0.010 * Math.pow(Math.abs(k), 4), k * w];
-  }, 8, 10, 0.014));
-  // Heel hoop.
-  frame.push(shell((u, v) => {
-    const a = lerp(-1.75, 1.75, u);
-    const r = W + 0.003;
-    return [-HL + 0.052 - Math.cos(a) * r * 1.02, lerp(0.014, 0.062, v) + 0.012 * Math.cos(a) * v, Math.sin(a) * r];
-  }, 16, 3, 0.007));
-  // Highback: curved, leaning forward, narrowing toward the top.
-  accent.push(shell((u, v) => {
-    const a = lerp(-1.18, 1.18, u) * lerp(1, 0.86, v);
-    const r = lerp(W - 0.002, W * 1.02, v);
-    const topCut = 1 - 0.20 * Math.pow(Math.abs(u * 2 - 1), 2.6);
-    const h = v * 0.176 * topCut;
-    return [-HL + 0.050 - Math.cos(a) * r + h * 0.20, 0.040 + h, Math.sin(a) * r];
-  }, 16, 8, 0.0055));
-  // Straps: arches over the boot.
-  const strap = (x0, h, w, lean) => shell((u, v) => {
-    const a = Math.PI * u;
-    const x = x0 + (v - 0.5) * w * (0.72 + 0.28 * Math.sin(a)) + lean * Math.sin(a);
-    return [x, 0.020 + Math.pow(Math.sin(a), 0.62) * h, -Math.cos(a) * (W + 0.006)];
-  }, 18, 3, 0.007);
-  accent.push(strap(-0.030, 0.086, 0.052, 0.018));
-  frame.push(strap(0.078, 0.050, 0.040, 0.012));
-  return { frame, accent };
+  const HL = 0.132; const W = 0.053; const wall = 0.0075; const parts = []; const add = (k, g) => parts.push([g, null, k]);
+  // The chassis: a band round the foot, low at the toe, up at the side rails, highest behind the heel.
+  const out = pebble(-HL, HL, W, 0.034, W); const ring = [];
+  out.forEach((p, i) => { const q = out[(i + 1) % out.length]; const n = Math.max(1, Math.round(Math.hypot(q[0] - p[0], q[1] - p[1]) / 0.012)); for (let k = 0; k < n; k++) ring.push([lerp(p[0], q[0], k / n), lerp(p[1], q[1], k / n)]); });
+  const N = ring.length; const lines = [[], [], [], [], []];
+  for (let i = 0; i <= N; i++) {
+    const [x, z] = ring[i % N]; const a = ring[(i + N - 1) % N]; const c = ring[(i + 1) % N]; const l = Math.hypot(c[0] - a[0], c[1] - a[1]); const nx = (c[1] - a[1]) / l; const nz = -(c[0] - a[0]) / l; const side = Math.sign(nx * x + nz * z) || 1;
+    const hi = 0.013 + 0.031 * ease((0.088 - x) / 0.07) + 0.028 * ease((-0.056 - x) / 0.066); const lo = 0.02 * ease((-0.094 - x) / 0.03);
+    [[0, lo], [0, hi - 0.002], [0.002, hi], [wall - 0.001, hi], [wall, lo + 0.002]].forEach(([d, y], k) => lines[k].push([x - nx * side * d, y, z - nz * side * d]));
+  }
+  const band = new Builder(); for (let k = 0; k < 4; k++) band.strip([lines[k], lines[k + 1]], { uv: none }); add(FRAME, band.build());
+  add(FRAME, plate(pebble(-HL + 0.012, HL - 0.006, W - 0.006, 0.028, W - 0.006), 0, 0.007));
+  // Under the boot: a cushion at either end, and the round plate that holds it all down.
+  add(PAD, plate(pebble(-0.104, -0.052, 0.035, 0.012, 0.030), 0.006, 0.015, 0.003)); add(PAD, plate(pebble(0.052, 0.118, 0.038, 0.022, 0.008), 0.006, 0.015, 0.003));
+  const disc = (r, n, x = 0, z = 0) => Array.from({ length: n }, (_, i) => [x + r * Math.cos((i / n) * 2 * Math.PI), z + r * Math.sin((i / n) * 2 * Math.PI)]);
+  add(PAD, plate(disc(0.043, 24), 0.006, 0.012)); add(FRAME, plate(disc(0.030, 20), 0.011, 0.0135));
+  for (const [x, z] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) add(METAL, plate(disc(0.0058, 8, x * 0.0165, z * 0.0165), 0.013, 0.0165, 0.001));
+  // The highback, leaning at the calf, with two windows in it.
+  const NU = 14; const NV = 14;
+  add(ACCENT, shell((u, v) => {
+    const k = u * 2 - 1; const a = k * lerp(1.30, 1.02, ease(v * 1.3)) * (1 - 0.10 * Math.sin(Math.PI * v)); const r = lerp(W - 0.010, W - 0.002, v); const h = v * 0.186 * (1 - 0.17 * Math.abs(k) ** 2.8);
+    return [-HL + W - Math.cos(a) * r + h * 0.24, 0.028 + h, Math.sin(a) * r];
+  }, NU, NV, 0.0058, { keep: (i, j) => i < 4 || i > 9 || ![5, 6, 8, 9].includes(j) }));
+  // Straps over the boot: webbing from rail to rail with a pad on top, and a buckle on the outside.
+  const strap = ({ x, y, h, lean, w, pad, from, buckle }) => {
+    const line = (a) => [x + lean * Math.sin(a), y + Math.sin(a) ** 0.72 * h, -Math.cos(a) * (W + 0.0035)];
+    const piece = (a0, a1, wide) => (u, v) => { const a = Math.PI * lerp(a0, a1, u); const [px, py, pz] = line(a); return [px + (v - 0.5) * wide(u), py, pz]; };
+    add(FRAME, shell(piece(0, 1, () => w), 20, 1, 0.005));
+    add(ACCENT, shell(piece(from, 1 - from, (u) => lerp(w, pad, Math.sin(Math.PI * lerp(0.13, 0.87, u)) ** 0.6)), 14, 1, 0.0085, { off: 0.0035 }));
+    add(METAL, shell(piece(buckle, buckle + 0.10, () => w * 0.92), 3, 1, 0.009, { off: 0.0055 }));
+  };
+  strap({ x: -0.040, y: 0.032, h: 0.066, lean: 0.030, w: 0.026, pad: 0.047, from: 0.21, buckle: 0.835 });
+  strap({ x: 0.064, y: 0.018, h: 0.040, lean: 0.020, w: 0.021, pad: 0.036, from: 0.20, buckle: 0.845 });
+  return merge(parts);
 }
 
 function feetGeometry() {
-  const b = binding(); const out = { frame: [], accent: [] };
-  for (const [z, a] of [[-0.262, 0.30], [0.262, -0.18]]) {
-    const m = new Matrix4().compose(new Vector3(0.004, THICK + 0.005, z), new Quaternion().setFromEuler(new Euler(0, a, 0)), new Vector3(1, 1, 1));
-    for (const k of ['frame', 'accent']) out[k].push(...b[k].map((g) => [g, m]));
-  }
-  return { frame: merge(out.frame), accent: merge(out.accent) };
+  const b = binding();
+  return merge([[-0.262, 0.30], [0.262, -0.18]].map(([z, a]) => [b, new Matrix4().compose(new Vector3(0.004, THICK + 0.004, z), new Quaternion().setFromEuler(new Euler(0, a, 0)), new Vector3(1, 1, 1))]));
+}
+
+// The outline of the deck, blown up a little all round. Drawn from the inside
+// only, it shows as an even rim whichever way the board is turned.
+function rimGeometry() {
+  const g = new BufferGeometry(); const p = []; const idx = []; const ring = []; const grow = 0.021;
+  for (let i = 0; i <= ROWS; i++) { const s = rowAt(i); ring.push([Math.max(halfWidth(s), 0.0006), (s * LEN) / 2, rise(s)]); }
+  const out = [...ring.map(([w, z, y]) => [w, z, y]), ...ring.slice().reverse().map(([w, z, y]) => [-w, z, y])]; const n = out.length;
+  out.forEach(([x, z, y], i) => { const a = out[(i + n - 1) % n]; const b = out[(i + 1) % n]; const d = [b[0] - a[0], b[1] - a[1]]; const l = Math.hypot(...d) || 1; const nx = -d[1] / l; const nz = d[0] / l; const k = Math.sign(nx * x + nz * z) || 1; for (const h of [THICK + grow * 0.8, -grow * 0.8]) p.push(x + nx * k * grow, y + h, z + nz * k * grow); });
+  for (let i = 0; i < n; i++) { const a = i * 2; const b = ((i + 1) % n) * 2; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+  for (let i = 0; i < ROWS; i++) { const a = i * 2; const b = (i + 1) * 2; const c = (n - 1 - i) * 2; const d = (n - 2 - i) * 2; idx.push(a, c, b, b, c, d, a + 1, b + 1, c + 1, b + 1, d + 1, c + 1); }
+  g.setAttribute('position', new Float32BufferAttribute(p, 3)); g.setIndex(idx); return g;
 }
 
 /**
- * design: { top: canvas, base: canvas, wall: css, frame: css, accent: css, gloss }
+ * design: { top: canvas, base: canvas, wall, frame, accent: css, metal, rough, clearcoat }
  */
 export class Board extends Group {
   constructor(design, { stance = 'regular', bindings = true } = {}) {
     super();
     if (!Board.geometry) {
-      Board.geometry = { ...deckGeometry(), ...feetGeometry() };
+      Board.geometry = { ...deckGeometry(), feet: feetGeometry() };
       // What the board blocks out of the light, as one mesh.
-      Board.silhouette = { regular: merge([[Board.geometry.top], [Board.geometry.frame], [Board.geometry.accent]]) };
-      const turn = new Matrix4().makeRotationY(Math.PI);
-      Board.silhouette.goofy = merge([[Board.geometry.top], [Board.geometry.frame, turn], [Board.geometry.accent, turn]]);
+      const { top, feet } = Board.geometry; Board.silhouette = { regular: merge([[top], [feet]]), goofy: merge([[top], [feet, new Matrix4().makeRotationY(Math.PI)]]) };
     }
     const geo = Board.geometry;
     this.mat = {
@@ -201,14 +226,17 @@ export class Board extends Group {
       base: new MeshPhysicalMaterial({ roughness: 0.3, clearcoat: 0.6, clearcoatRoughness: 0.2 }),
       wall: new MeshStandardMaterial({ roughness: 0.5 }),
       edge: new MeshStandardMaterial({ color: 0xdfe6ec, metalness: 1, roughness: 0.22 }),
-      frame: new MeshStandardMaterial({ color: 0x15181f, roughness: 0.48, side: DoubleSide }),
-      accent: new MeshStandardMaterial({ roughness: 0.42, side: DoubleSide }),
+      feet: new MeshStandardMaterial({ roughness: 0.46, side: DoubleSide, vertexColors: true }),
     };
+    // Light may gloss the graphics but never bleach them. (A metal board is all gloss, and is let off.)
+    for (const k of ['top', 'base']) this.mat[k].onBeforeCompile = (sh) => { sh.uniforms.gloss = this.gloss; sh.fragmentShader = `uniform float gloss;\n${sh.fragmentShader.replace('#include <opaque_fragment>', 'outgoingLight = min(outgoingLight, totalDiffuse + vec3(gloss));\n#include <opaque_fragment>')}`; };
+    this.gloss = { value: GLOSS };
     for (const k of ['top', 'base', 'wall', 'edge']) this.add(new Mesh(geo[k], this.mat[k]));
-    this.feet = new Group();
-    for (const k of ['frame', 'accent']) this.feet.add(new Mesh(geo[k], this.mat[k]));
+    const feet = geo.feet.clone(); feet.setAttribute('color', new Float32BufferAttribute(new Float32Array(feet.attributes.position.count * 3), 3));
+    this.feet = new Mesh(feet, this.mat.feet);
     this.feet.visible = bindings;
     this.add(this.feet);
+    this.rim = null;
     this.setStance(stance);
     if (design) this.setDesign(design);
   }
@@ -220,6 +248,12 @@ export class Board extends Group {
   }
 
   get silhouette() { return Board.silhouette[this.stance]; }
+
+  /** Light the outline up: 0 is off, 1 is full. */
+  glow(v, color = '#ffc22e') {
+    if (!this.rim) { if (!v) return; this.rim = new Mesh(rimGeometry(), new MeshBasicMaterial({ side: BackSide })); this.children[0].add(this.rim); } // on the top sheet, so a ghost's list of parts stays as it was
+    this.rim.visible = v > 0; this.rim.material.color.set(color); this.rim.scale.set(v < 1 ? 0.96 : 1, 1, v < 1 ? 0.995 : 1);
+  }
 
   setDesign(d) {
     const tex = (c) => {
@@ -238,8 +272,10 @@ export class Board extends Group {
     this.mat.top.roughness = d.rough ?? 0.34;
     this.mat.top.clearcoat = d.clearcoat ?? 1;
     this.mat.wall.color = new Color(d.wall || '#15181f');
-    this.mat.frame.color = new Color(d.frame || '#15181f');
-    this.mat.accent.color = new Color(d.accent || '#2a2f3a');
+    this.gloss.value = d.metal ? 9 : GLOSS;
+    // Bindings: chassis, colour, cushions a shade off the chassis, and bare metal.
+    const frame = new Color(d.frame || '#15181f'); const inks = [frame, new Color(d.accent || '#2a2f3a'), frame.clone().lerp(new Color('#ffffff'), 0.13), new Color('#c9d2dc')];
+    const paint = this.feet.geometry.attributes.color; Board.geometry.feet.userData.part.forEach((k, i) => paint.setXYZ(i, inks[k].r, inks[k].g, inks[k].b)); paint.needsUpdate = true;
     this.mat.top.needsUpdate = true;
     this.mat.base.needsUpdate = true;
     this.design = d;
@@ -249,7 +285,6 @@ export class Board extends Group {
   ghost() {
     const g = new Group();
     this.children.forEach((c) => g.add(c.clone()));
-    g.children[g.children.length - 1].rotation.copy(this.feet.rotation);
     return g;
   }
 

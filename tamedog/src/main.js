@@ -10,7 +10,6 @@ import { Host } from './platform/host.js';
 import { MotionSource } from './core/sensors.js';
 import { Stage } from './scene/stage.js';
 import { decodeLine } from './game/line.js';
-import { dogHeadSVG } from './ui/dog.js';
 import { opening } from './ui/home.js';
 import { Onboard } from './ui/onboard.js';
 import { Play } from './modes/play.js';
@@ -21,7 +20,6 @@ const FONTS = ['900 40px Anybody', '900 40px "TD wide"', '900 40px "TD mid"', '9
 function sorry(title, text) { const b = $('boot'); b.replaceChildren(); const t = document.createElement('strong'); t.textContent = title; const p = document.createElement('span'); p.textContent = text; p.style.cssText = 'max-width:300px;text-align:center'; b.append(t, p); }
 
 async function boot() {
-  $('boot-dog').innerHTML = dogHeadSVG({ mood: 'still', goggles: 'down' });
   const rig = new Rig($('rig'));
   const store = new Store(safeStorage());
   const host = new Host(window);

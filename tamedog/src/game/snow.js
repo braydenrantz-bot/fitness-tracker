@@ -4,11 +4,14 @@
 import { ALL_IDS, basePoints, rating } from '../core/tricks.js';
 
 export const LETTERS = 'SNOW';
+export const STORM_ON = 20; // jumps into a game, a missed set starts to cost a letter too, so every game ends
 
+// up and down: how much a dog's form changes after losing and after winning. In
+// the long run you beat him down / (up + down) of the time, whoever you are.
 export const DOGS = {
-  puppy: { name: 'Puppy', line: 'Falls over a lot.', set: ['green', 'blue'], lands: 0.78, match: { green: 0.72, blue: 0.42, black: 0.14, double: 0.04 } },
-  good: { name: 'Good boy', line: 'Has done this before.', set: ['blue', 'black'], lands: 0.82, match: { green: 0.92, blue: 0.76, black: 0.46, double: 0.18 } },
-  bad: { name: 'Bad dog', line: 'Named after the trick. Or the trick after him.', set: ['black', 'double'], lands: 0.86, match: { green: 0.98, blue: 0.92, black: 0.76, double: 0.5 } },
+  puppy: { name: 'Puppy', up: 0.3, down: 0.8, line: 'Falls over a lot.', set: ['green', 'blue'], lands: 0.78, match: { green: 0.72, blue: 0.42, black: 0.14, double: 0.04 } },
+  good: { name: 'Good boy', up: 0.5, down: 0.5, line: 'Has done this before.', set: ['blue', 'black'], lands: 0.82, match: { green: 0.92, blue: 0.76, black: 0.46, double: 0.18 } },
+  bad: { name: 'Bad dog', up: 0.7, down: 0.4, line: 'Named after the trick. Or the trick after him.', set: ['black', 'double'], lands: 0.86, match: { green: 0.98, blue: 0.92, black: 0.76, double: 0.5 } },
 };
 
 export class Snow {
@@ -25,44 +28,54 @@ export class Snow {
 
   get player() { return this.players[this.turn]; }
   get other() { return this.players[1 - this.turn]; }
+  get storm() { return this.log.length >= STORM_ON; }
 
   /** jump: { id, landing | bail, grab, switched }. Returns what happened. */
   play(jump) {
-    const who = this.turn; const landed = !jump.bail;
+    const who = this.turn; const landed = !jump.bail; const storm = this.storm;
     const out = { who, phase: this.phase, landed, id: jump.id };
     if (this.phase === 'set') {
       if (!landed) { out.kind = 'missed-set'; this.#pass(1 - who); }
       else if (jump.id === 'air') { out.kind = 'too-easy'; this.#pass(1 - who); }
       else if (this.used.includes(jump.id)) { out.kind = 'used'; this.#pass(1 - who); }
       else { out.kind = 'set'; this.target = { id: jump.id }; this.used.push(jump.id); this.phase = 'match'; this.turn = 1 - who; }
+      if (storm && out.kind !== 'set') this.#letter(who, out);
     } else {
       const ok = landed && jump.id === this.target.id;
       out.kind = ok ? 'matched' : 'letter'; out.target = this.target.id;
-      if (!ok) { const p = this.players[who]; p.letters++; out.letter = LETTERS[p.letters - 1]; if (p.letters >= LETTERS.length) { this.over = true; this.winner = 1 - who; } }
+      if (!ok) this.#letter(who, out);
       // The setter keeps the snow until they miss a set.
       if (!this.over) { this.phase = 'set'; this.turn = this.setter; this.target = null; }
     }
     out.over = this.over;
-    this.log.push(out);
+    this.log.push(out); out.stormy = !storm && this.storm; // this jump brought it in
     return out;
   }
+
+  #letter(who, out) { const p = this.players[who]; p.letters++; out.letter = LETTERS[p.letters - 1]; if (p.letters >= LETTERS.length) { this.over = true; this.winner = 1 - who; } }
 
   #pass(next) { this.setter = next; this.turn = next; this.phase = 'set'; this.target = null; }
 }
 
+// Shift a chance by a dog's form: 0 leaves it alone.
+const shift = (p, form) => 1 / (1 + ((1 - p) / p) * Math.exp(-form));
+
+/** The dog's form after a game. He learns from the riders he meets. */
+export const formAfter = (level, form, beaten) => Math.max(-4, Math.min(4, (form || 0) + (beaten ? DOGS[level].up : -DOGS[level].down)));
+
 /** The dog's throw: what he tries and whether it works. */
-export function dogThrow(game, level, rnd = Math.random) {
+export function dogThrow(game, level, { rnd = Math.random, form = 0 } = {}) {
   const d = DOGS[level];
   if (game.phase === 'match') {
-    const id = game.target.id; const ok = rnd() < d.match[rating(id)];
+    const id = game.target.id; const ok = rnd() < shift(d.match[rating(id)], form);
     return ok ? { id, landing: rnd() < 0.4 ? 'stomped' : 'clean' } : { id, bail: rnd() < 0.5 ? 'edge' : 'scorpion' };
   }
   const pool = ALL_IDS.filter((id) => id !== 'air' && d.set.includes(rating(id)) && !game.used.includes(id) && basePoints(id) < 3000);
-  // Later in the game he digs deeper.
+  // Later in the game he digs deeper, and further on a good day.
   pool.sort((a, b) => basePoints(a) - basePoints(b));
-  const heat = Math.min(1, 0.45 + game.log.length * 0.05);
+  const heat = Math.max(0.15, Math.min(1, 0.45 + game.log.length * 0.05 + form * 0.1));
   const id = pool[Math.floor(rnd() * pool.length * heat)] || pool[0] || 'spin-bs-360';
-  return rnd() < d.lands ? { id, landing: rnd() < 0.5 ? 'stomped' : 'clean' } : { id, bail: rnd() < 0.5 ? 'edge' : 'scorpion' };
+  return rnd() < shift(d.lands, form) ? { id, landing: rnd() < 0.5 ? 'stomped' : 'clean' } : { id, bail: rnd() < 0.5 ? 'edge' : 'scorpion' };
 }
 
 const pick = (list, rnd = Math.random) => list[Math.floor(rnd() * list.length)];

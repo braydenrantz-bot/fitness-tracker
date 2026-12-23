@@ -11,7 +11,7 @@ import {
 
 const RAD = Math.PI / 180;
 
-/** inks: [lit, soft shadow, shadow, rock or tree lit, rock or tree dark] */
+/** inks: [lit, soft shadow, shadow, rock or tree lit, rock or tree dark]; word: the big title, where the sky is too pale for the paper color */
 export const SKIES = {
   bluebird: {
     name: 'Bluebird', price: 0, evening: 0,
@@ -22,14 +22,14 @@ export const SKIES = {
     snow: ['#fffdf6', '#cfe1f6', '#93b9e8', '#b4cfee'],
     ink: '#0f1e46', paper: '#fffdf6', key: '#fff4dc', fill: '#8fbdf5', bounce: '#ffffff', flakes: 0.25, wind: 0.25, dye: '#1f63d8', cable: '#1b3a7c', cloud: 0.5,
   },
-  lastchair: {
-    name: 'Last Chair', price: 400, evening: 1,
+  alpenglow: {
+    name: 'Alpenglow', price: 400, evening: 1,
     sky: ['#25266e', '#6a4396', '#ef7b7d', '#ffd3a3'],
-    sun: { az: 15, el: 9.5, size: 4.6, color: '#fff0c4', rings: 4, glow: '#ff9d86' },
+    sun: { az: 9.5, el: 6.2, size: 3.6, color: '#fff0c4', rings: 4, glow: '#ff9d86' },
     peak: ['#ffc08c', '#ee7a70', '#6a58a4', '#8c3e60', '#2c2662'],
     wood: ['#ffcea8', '#c480a8', '#7862aa', '#623468', '#241e54'],
     snow: ['#ffd9b8', '#eba6a4', '#a886bf', '#eeb4a4'],
-    ink: '#2a1a4e', paper: '#fff1e2', key: '#ffc890', fill: '#8f7be0', bounce: '#ffb79a', flakes: 0.12, wind: 0.1, dye: '#7c3aa8', cable: '#3a2566', cloud: 0.75,
+    ink: '#2a1a4e', paper: '#fff1e2', key: '#ffc890', fill: '#8f7be0', bounce: '#ffb79a', flakes: 0.12, wind: 0.1, dye: '#7c3aa8', cable: '#3a2566', cloud: 0.75, light: [1, 0.86, 0.78],
   },
   nightlaps: {
     name: 'Night Laps', price: 700, evening: 0,
@@ -38,7 +38,7 @@ export const SKIES = {
     peak: ['#a9c1ea', '#5f80c0', '#2c4684', '#23386e', '#0c1739'],
     wood: ['#8fabdc', '#46659f', '#27427a', '#14294f', '#070f29'],
     snow: ['#fff3cf', '#c9d3ee', '#6c88c4', '#dcdbd8'],
-    ink: '#0b1536', paper: '#fff8e4', key: '#fff0cc', fill: '#5d80d8', bounce: '#a9bdf0', flakes: 0.45, wind: 0.2, dye: '#e0562b', cable: '#050b22', cloud: 0.2, stars: 1,
+    ink: '#0b1536', paper: '#fff8e4', key: '#fff0cc', fill: '#5d80d8', bounce: '#a9bdf0', flakes: 0.45, wind: 0.2, dye: '#e0562b', cable: '#050b22', cloud: 0.2, stars: 1, light: [0.72, 0.79, 0.98],
   },
   powderday: {
     name: 'Powder Day', price: 500, evening: 0,
@@ -47,7 +47,7 @@ export const SKIES = {
     peak: ['#f1f7fa', '#d3e1ea', '#b3c8d7', '#98afc2', '#7791a8'],
     wood: ['#f7fbfd', '#d2e0e9', '#b2c7d5', '#54758a', '#2d4a5f'],
     snow: ['#ffffff', '#dfeaf1', '#b9cedc', '#d3e1ea'],
-    ink: '#17303f', paper: '#ffffff', key: '#ffffff', fill: '#b5ccdc', bounce: '#ffffff', flakes: 1, wind: 0.9, dye: '#d9482b', cable: '#4b667a', cloud: 1.4,
+    ink: '#17303f', paper: '#ffffff', word: '#17303f', key: '#ffffff', fill: '#b5ccdc', bounce: '#ffffff', flakes: 1, wind: 0.9, dye: '#d9482b', cable: '#4b667a', cloud: 1.4, light: [0.94, 0.97, 1],
   },
   slushcup: {
     name: 'Slush Cup', price: 900, evening: 0,
@@ -56,7 +56,7 @@ export const SKIES = {
     peak: ['#fffdf0', '#f3e2c0', '#d3b893', '#b07a54', '#5e3a35'],
     wood: ['#fffbe6', '#e6dcae', '#bccb92', '#2f8a55', '#0d4f42'],
     snow: ['#fffdf0', '#e5eed8', '#b5dccf', '#dce7cf'],
-    ink: '#0a3d3b', paper: '#fffdf0', key: '#fff3c0', fill: '#8fd8d0', bounce: '#fff6d8', flakes: 0, wind: 0.1, dye: '#e2467a', cable: '#0c5a5c', cloud: 0.6,
+    ink: '#0a3d3b', paper: '#fffdf0', word: '#0a3d3b', key: '#fff3c0', fill: '#8fd8d0', bounce: '#fff6d8', flakes: 0, wind: 0.1, dye: '#e2467a', cable: '#0c5a5c', cloud: 0.6,
   },
 };
 
@@ -85,8 +85,8 @@ function packInk(renderer, img) {
 
 function inkMaterial(map, extra = {}) {
   return new ShaderMaterial({
-    uniforms: { map: { value: map }, evening: { value: 0 }, ink: { value: Array.from({ length: 5 }, () => new Color()) }, haze: { value: new Color() }, hazeAmt: { value: 0 } },
-    vertexShader: 'varying vec2 vUv; varying float vY; void main(){ vUv = uv; vY = position.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    uniforms: { map: { value: map }, zoom: { value: 1 }, evening: { value: 0 }, ink: { value: Array.from({ length: 5 }, () => new Color()) }, haze: { value: new Color() }, hazeAmt: { value: 0 } },
+    vertexShader: 'uniform float zoom; varying vec2 vUv; void main(){ vUv = vec2((uv.x - 0.5) / zoom + 0.5, uv.y); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: /* glsl */`
       uniform sampler2D map; uniform float evening; uniform vec3 ink[5]; uniform vec3 haze; uniform float hazeAmt; varying vec2 vUv;
       ${inkGLSL}
@@ -187,12 +187,12 @@ export const groundY = (x, z) => {
 
 function snowMaterial() {
   return new ShaderMaterial({
-    uniforms: { ink: { value: Array.from({ length: 4 }, () => new Color()) }, sun: { value: new Vector3(0, 1, 0) }, dye: { value: new Color() }, groom: { value: 1 }, pool: { value: 0 }, dark: { value: new Color() } },
+    uniforms: { ink: { value: Array.from({ length: 4 }, () => new Color()) }, sun: { value: new Vector3(0, 1, 0) }, dye: { value: new Color() }, groom: { value: 1 }, pool: { value: 0 }, poolAt: { value: -4 }, dark: { value: new Color() }, bend: { value: 0 }, bendZ: { value: 0 } },
     vertexShader: /* glsl */`
-      attribute float mark; varying vec3 vP; varying vec3 vN; varying float vM; varying vec2 vUv;
-      void main() { vP = (modelMatrix * vec4(position, 1.0)).xyz; vN = normalize(mat3(modelMatrix) * normal); vM = mark; vUv = uv; gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); }`,
+      attribute float mark; uniform float bend, bendZ; varying vec3 vP; varying vec3 vN; varying float vM; varying vec2 vUv;
+      void main() { vP = (modelMatrix * vec4(position, 1.0)).xyz; float past = max(0.0, bendZ - vP.z); vP.y -= bend * past * past; vN = normalize(mat3(modelMatrix) * normal); vM = mark; vUv = uv; gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); }`,
     fragmentShader: /* glsl */`
-      uniform vec3 ink[4]; uniform vec3 sun; uniform vec3 dye; uniform float groom; uniform float pool; uniform vec3 dark; varying vec3 vP; varying vec3 vN; varying float vM; varying vec2 vUv;
+      uniform vec3 ink[4]; uniform vec3 sun; uniform vec3 dye; uniform float groom; uniform float pool, poolAt; uniform vec3 dark; varying vec3 vP; varying vec3 vN; varying float vM; varying vec2 vUv;
       ${inkGLSL}
       void main() {
         vec3 n = normalize(gl_FrontFacing ? vN : -vN);
@@ -212,7 +212,7 @@ function snowMaterial() {
         }
         if (pool > 0.5) {
           // Floodlights at night: a pool of light, dark snow past it.
-          float r = length((vP.xz - vec2(0.0, -4.0)) * vec2(1.0, 0.62));
+          float r = length((vP.xz - vec2(0.0, poolAt)) * vec2(1.0, 0.62));
           c = mix(c, dark, cut(r, 8.2) * 0.55);
           c = mix(c, dark, cut(r, 12.5) * 0.7);
         }
@@ -264,11 +264,12 @@ function kicker(mat) {
   // Bamboo and flags beside the lip.
   const pole = new CylinderGeometry(0.022, 0.028, 1.7, 6); const cloth = new BufferGeometry();
   cloth.setAttribute('position', new Float32BufferAttribute([0, 0, 0, 0, -0.42, 0, 0.62, -0.17, 0.05], 3)); cloth.setIndex([0, 1, 2]);
-  g.userData.flag = new MeshBasicMaterial({ side: DoubleSide }); g.userData.pole = new MeshBasicMaterial();
+  g.userData.flag = new MeshBasicMaterial({ side: DoubleSide }); g.userData.pole = new MeshBasicMaterial(); const marks = new Group();
   for (const s of [-1, 1]) {
-    const e = at(s < 0 ? 0 : 1, 0.985); const p = new Mesh(pole, g.userData.pole); p.position.set(e[0] + s * 0.10, e[1] + 0.62, e[2]); g.add(p);
-    const f = new Mesh(cloth, g.userData.flag); f.position.set(e[0] + s * 0.10, e[1] + 1.45, e[2]); f.rotation.y = 0.9; g.add(f);
+    const e = at(s < 0 ? 0 : 1, 0.985); const p = new Mesh(pole, g.userData.pole); p.position.set(e[0] + s * 0.10, e[1] + 0.62, e[2]); marks.add(p);
+    const f = new Mesh(cloth, g.userData.flag); f.position.set(e[0] + s * 0.10, e[1] + 1.45, e[2]); f.rotation.y = 0.9; marks.add(f);
   }
+  g.add(marks); g.userData.marks = marks;
   return g;
 }
 
@@ -396,8 +397,11 @@ export class World {
     this.peak.renderOrder = -9;
     this.wood = panorama(260, 92, 8.8, -8.0, inkMaterial(packInk(renderer, maps.wood)));
     this.wood.renderOrder = -8;
+    // The forest stands on a snowfield, so that nothing but snow shows below it.
+    this.field = new Mesh(new CylinderGeometry(259, 259, 150, 72, 1, true), new MeshBasicMaterial({ side: BackSide, depthWrite: false, depthTest: false }));
+    this.field.position.y = Math.tan(-7.7 * RAD) * 259 - 75; this.field.renderOrder = -7.9; this.field.frustumCulled = false;
     this.backdrop = new Group();
-    this.backdrop.add(this.sky, this.peak, this.wood);
+    this.backdrop.add(this.sky, this.peak, this.wood, this.field);
     s.add(this.backdrop);
 
     this.snowMat = snowMaterial();
@@ -459,7 +463,7 @@ export class World {
     this.flakes.visible = k.flakes > 0;
     f.col.value.fromArray(raw(id === 'powderday' ? '#ffffff' : k.paper));
     this.puff.material.uniforms.col.value.fromArray(raw(k.snow[0])); this.puff.material.uniforms.col2.value.fromArray(raw(k.snow[1]));
-    this.lift.userData.tint(k.cable);
+    this.lift.userData.tint(k.cable); this.field.material.color.set(k.snow[1]);
     this.kicker.userData.flag.color.set(k.dye); this.kicker.userData.pole.color.set(k.cable);
     this.#environment();
   }
@@ -517,9 +521,9 @@ export class World {
       at.setFromMatrixPosition(source.matrixWorld);
       // Follow the light down to the snow, then use the slope there.
       let gx = at.x; let gz = at.z;
-      for (let i = 0; i < 4; i++) { const h = (at.y - groundY(gx, gz)) / L.y; gx = at.x - L.x * h; gz = at.z - L.z * h; }
-      const e = 0.35; const y = groundY(gx, gz);
-      n.set(groundY(gx - e, gz) - groundY(gx + e, gz), 2 * e, groundY(gx, gz - e) - groundY(gx, gz + e)).normalize();
+      for (let i = 0; i < 4; i++) { const h = (at.y - this.land(gx, gz)) / L.y; gx = at.x - L.x * h; gz = at.z - L.z * h; }
+      const e = 0.35; const y = this.land(gx, gz);
+      n.set(this.land(gx - e, gz) - this.land(gx + e, gz), 2 * e, this.land(gx, gz - e) - this.land(gx, gz + e)).normalize();
       const d = n.x * gx + n.y * (y + 0.004) + n.z * gz; const nl = n.dot(L);
       // p' = p - L (n.p - d) / n.L
       m.matrix.set(
@@ -531,6 +535,29 @@ export class World {
     }
   }
 
+  /** How high the snow is at a spot, rolled away or not. */
+  land(x, z) { const g = this.snowMat.uniforms; return groundY(x, z) - g.bend.value * Math.max(0, g.bendZ.value - z) ** 2; }
+
+  /**
+   * Roll the land away from z = from onward, and bring the mountains down to
+   * meet it. A camera that looks down at a board can then see where it is going.
+   * bend: metres of drop per square metre; far: how small the mountains look.
+   */
+  roll(bend = 0, from = 0, far = 1) {
+    const g = this.snowMat.uniforms; g.bend.value = bend; g.bendZ.value = from; this.rolled = bend > 0; g.poolAt.value = bend > 0 ? 1.5 : -4;
+    for (const m of [this.peak, this.wood]) { m.scale.y = far; m.material.uniforms.zoom.value = far; } this.far = far; this.field.position.y = Math.tan(-7.7 * RAD) * 259 * far - 75;
+    if (!this.rolled) { this.backdrop.quaternion.identity(); this.lift.position.set(0, 0, 0); this.lift.quaternion.identity(); }
+  }
+
+  // Sit the forest on whatever the snow's edge is from up here.
+  #horizon(camera) {
+    const eye = camera.position; const ahead = tmpA.set(0, 0, -1).applyQuaternion(camera.quaternion); const l = Math.hypot(ahead.x, ahead.z) || 1; const x = ahead.x / l; const z = ahead.z / l;
+    let top = -9; for (let d = 2; d < 34; d += 1) top = Math.max(top, (this.land(eye.x + x * d, eye.z + z * d) - eye.y) / d);
+    // Turn the scenery to face the camera, then tip it down.
+    this.lift.quaternion.setFromAxisAngle(tmpB.set(-z, 0, x), Math.atan(top) + 4.6 * this.far * RAD); this.backdrop.quaternion.setFromAxisAngle(tmpB.set(0, 1, 0), Math.atan2(-x, -z)).premultiply(this.lift.quaternion);
+    this.lift.position.copy(eye).sub(tmpA.copy(eye).applyQuaternion(this.lift.quaternion));
+  }
+
   splash(at, power = 1) {
     this.puff.position.copy(at); this.puff.visible = true; this.puffT = 0;
     this.puff.material.uniforms.power.value = power;
@@ -538,7 +565,7 @@ export class World {
 
   update(dt, camera, pxHeight) {
     this.time += dt; this.puffT += dt;
-    this.backdrop.position.copy(camera.position);
+    this.backdrop.position.copy(camera.position); if (this.rolled) this.#horizon(camera);
     this.sky.material.uniforms.time.value = this.time;
     this.lift.userData.tick(this.time);
     const f = this.flakes.material.uniforms;

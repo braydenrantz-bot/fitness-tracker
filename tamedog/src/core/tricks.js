@@ -289,20 +289,22 @@ export const BAILS = {
   edge: { name: 'Caught an edge', tip: 'You landed sideways.' },
   scorpion: { name: 'Scorpion', tip: 'You landed face down.' },
   yardsale: { name: 'Yard sale', tip: 'The board got away from you.' },
-  late: { name: 'Cased it', tip: 'You waited too long. Tap before it hits the snow.' },
+  late: { name: 'Went to flat', tip: 'You never tapped, and the snow does not wait.' },
 };
 
-/** Grade the catch: how crooked, and how far from flat. */
-export function gradeLanding(res) {
+/** Grade the catch: how crooked, and how far from flat. k below 1 asks for a tidier one. */
+export function gradeLanding(res, k = 1) {
   if (res.endTilt > 100) return { bail: 'scorpion' };
   const off = Math.abs(res.off);
-  if (res.endTilt > 62 || off > 66) return { bail: 'edge' };
-  if (off <= 20 && res.endTilt <= 28) return { landing: 'stomped' };
-  if (off <= 38 && res.endTilt <= 42) return { landing: 'clean' };
+  if (res.endTilt > 62 * k || off > 66 * k) return { bail: 'edge' };
+  if (off <= 20 * k && res.endTilt <= 28 * k) return { landing: 'stomped' };
+  if (off <= 38 * k && res.endTilt <= 42 * k) return { landing: 'clean' };
   return { landing: 'sketchy' };
 }
 
-/** What to change next time, for practice mode. */
+const TURNS = { 180: 'Half a turn', 360: 'One full turn', 540: 'A turn and a half', 720: 'Two full turns', 900: 'Two and a half turns', 1080: 'Three full turns' };
+
+/** What to change next time, for practice mode with a real phone. */
 export function coach(res, targetId, opts) {
   const want = parseId(targetId);
   if (!want) return '';
@@ -320,8 +322,10 @@ export function coach(res, targetId, opts) {
     if (want.flips < got.flips) return 'One flip too many. Ease off.';
   }
   if (want.dir && got.dir && want.dir !== got.dir) return `Other way. ${SIDE[want.dir]} turns ${turnWord(want.dir, opts)}.`;
-  if (want.spin > got.spin) return `You got ${got.spin || 'no'}${got.spin ? '°' : ''} of spin. This needs ${want.spin}°.`;
-  if (want.spin < got.spin) return `Too much spin: ${got.spin}°. This needs ${want.spin}°.`;
+  if (want.flips && !want.spin && got.spin) return 'It turned as well as flipped. Keep it straight.';
+  const amount = TURNS[want.spin] || `${want.spin} degrees`;
+  if (want.spin > got.spin) return `Not enough spin. This one needs ${amount.toLowerCase()}.`;
+  if (want.spin < got.spin) return want.spin ? `Too much spin. ${amount} will do.` : 'It turned. Keep it pointing the same way.';
   if (want.cork && !got.cork) return 'Right spin, too flat. Tip one end up as you let go.';
   if (!want.cork && got.cork) return 'Right spin, but it wobbled into a cork. Keep it level.';
   return 'Not that one. Watch the preview and try again.';
@@ -369,7 +373,7 @@ export function howTo(id, opts = {}) {
   const heel = reg ? 'left' : 'right';
   if (id === 'air') return 'Hold the phone flat, pop it straight up, catch it flat. No spin at all.';
   const turn = t.dir ? turnWord(t.dir, opts) : '';
-  const spinHow = { 180: 'half a turn', 360: 'one full turn', 540: 'a turn and a half', 720: 'two full turns', 900: 'two and a half turns', 1080: 'three full turns' }[t.spin] || `${t.spin} degrees`;
+  const spinHow = TURNS[t.spin]?.toLowerCase() || `${t.spin} degrees`;
   if (!t.flips) {
     if (t.cork) return `Spin it ${turn} for ${spinHow}, but tip the nose as you let go so it wobbles like a coin settling. It must not go upside down.`;
     return `Keep it level and spin it ${turn} for ${spinHow}. Turn from the wrist and let go early.`;

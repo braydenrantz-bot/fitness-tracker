@@ -5,7 +5,7 @@
 // whose names start with "tamedog-". Another app on the same address may clear
 // every cache it does not know; then the set is fetched again.
 
-const VERSION = 'a0ea80d138'; // written by tools/stamp.mjs, from what is in the files
+const VERSION = 'a783909ab4'; // written by tools/stamp.mjs, from what is in the files
 const CACHE = `tamedog-${VERSION}`;
 const FILES = [
   'index.html', 'style.css', 'manifest.webmanifest', 'vendor/three.js',
@@ -15,7 +15,7 @@ const FILES = [
   'src/input/flick.js', 'src/input/throw.js',
   'src/platform/audio.js', 'src/platform/haptics.js', 'src/platform/host.js', 'src/platform/pace.js', 'src/platform/rig.js', 'src/platform/share.js', 'src/platform/store.js',
   'src/scene/board.js', 'src/scene/designs.js', 'src/scene/stage.js', 'src/scene/world.js',
-  'src/ui/book.js', 'src/ui/challenge.js', 'src/ui/dog.js', 'src/ui/dom.js', 'src/ui/home.js', 'src/ui/icons.js', 'src/ui/onboard.js', 'src/ui/pass.js', 'src/ui/results.js', 'src/ui/settings.js', 'src/ui/shop.js', 'src/ui/snowsetup.js', 'src/ui/type.js',
+  'src/ui/book.js', 'src/ui/challenge.js', 'src/ui/dog.js', 'src/ui/dom.js', 'src/ui/flickhud.js', 'src/ui/home.js', 'src/ui/icons.js', 'src/ui/onboard.js', 'src/ui/pass.js', 'src/ui/results.js', 'src/ui/settings.js', 'src/ui/shop.js', 'src/ui/snowsetup.js', 'src/ui/type.js',
   'assets/art/massif.webp', 'assets/art/forest.webp',
   'assets/fonts/anybody.woff2', 'assets/fonts/barlow-500.woff2', 'assets/fonts/barlow-600.woff2', 'assets/fonts/barlow-700.woff2', 'assets/fonts/black-wide.woff2', 'assets/fonts/black-mid.woff2', 'assets/fonts/black-snug.woff2', 'assets/fonts/black-tight.woff2',
   'assets/icons/icon-192.png',

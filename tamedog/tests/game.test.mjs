@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MODES, Run, gradeRun, isOpen, lowestOpen, score } from '../src/game/rules.js';
-import { DOGS, Snow, dogLine, dogThrow } from '../src/game/snow.js';
+import { GRADES, MODES, Run, gradeRun, isOpen, lowestOpen, score, stormAt } from '../src/game/rules.js';
+import { DOGS, Snow, dogLine, dogThrow, formAfter } from '../src/game/snow.js';
 import { QUESTS, dayKey, dealQuests, feedPass, passFor } from '../src/game/quests.js';
 import { cleanName, decodeLine, encodeLine } from '../src/game/line.js';
 import { ALL_IDS, basePoints, rating, trickName } from '../src/core/tricks.js';
@@ -19,18 +19,19 @@ test('landing, grab, switch and flow multiply', () => {
   assert.deepEqual(s.parts.map((p) => p.label), ['Stomped', 'Indy', 'Switch', 'Flow']);
 });
 
-test('repeating a trick pays less each time, a new grab softens it', () => {
+test('repeating a trick pays less each time, whatever the hands are doing', () => {
   const a = J('back1'); const pts = [];
   const seen = []; for (let i = 0; i < 4; i++) { pts.push(score(a, seen).points); seen.push({ ...a, switched: undefined }); }
-  assert.ok(pts[0] > pts[1] && pts[1] > pts[2] && pts[2] > pts[3], pts.join());
-  assert.equal(score(J('back1', { grab: 'indy' }), [a]).points, Math.round((250 * 1.25 * 0.8) / 10) * 10);
+  assert.deepEqual(pts, [250, 150, 80, 30]);
+  const grabs = ['indy', 'mute', 'melon', 'stale', 'nose', 'tail'].map((grab, i, all) => score(J('back1', { grab }), all.slice(0, i).map((g) => J('back1', { grab: g }))).points); assert.ok(grabs[3] < grabs[0] * 0.2, `a new grab does not make an old trick new: ${grabs.join()}`);
+  assert.equal(score(J('back1'), [J('back1'), ...['wild1', 'tame1', 'front1', 'back2', 'front2', 'wild2'].map((id) => J(id))]).points, 250, 'after six others it is worth doing again');
 });
 
-test('Park Lap ends after eight jumps and the last one counts double', () => {
+test('Park Lap ends after eight jumps and the last one counts half as much again', () => {
   const r = new Run('lap'); const ids = ['spin-bs-180', 'spin-fs-180', 'spin-bs-360', 'spin-fs-360', 'back1', 'front1', 'wild1', 'tame1'];
   ids.forEach((id, i) => { assert.equal(r.over, false); const o = r.add(J(id)); assert.equal(o.over, i === 7); });
   assert.equal(r.jumps[7].parts.at(-1).label, 'Money booter');
-  assert.equal(r.jumps[7].points, 300 * 5 * 2);
+  assert.equal(r.jumps[7].points, 300 * 5 * 1.5);
   assert.equal(r.total, r.jumps.reduce((s, j) => s + j.points, 0));
   assert.throws(() => r.add(J('air')));
 });
@@ -52,8 +53,21 @@ test('Last Chair closes trails as the storm comes in, so every run ends', () => 
   assert.equal(n, 8, 'five open jumps, then three strikes for riding a closed trail');
 });
 
-test('grades rise with the total', () => {
-  assert.equal(gradeRun('lap', 0).sign, 'green'); assert.equal(gradeRun('lap', 7000).sign, 'black'); assert.equal(gradeRun('lap', 99999).next, null);
+test('once every trail is closed the storm asks for tidier and tidier landings', () => {
+  for (let n = 0; n < 15; n++) assert.equal(stormAt(n), 1); let was = 1; for (let n = 15; n < 80; n++) { const s = stormAt(n); assert.ok(s <= was && s >= 0.35, String(n)); was = s; } assert.equal(was, 0.35);
+  const r = new Run('chair'); assert.equal(r.storm, 1); while (r.n < 20) r.add(J(['back3', 'front3', 'wild3', 'tame3'][r.n % 4])); assert.ok(r.storm < 0.8); assert.equal(r.over, false); assert.equal(new Run('lap').storm, 1);
+});
+
+test('grades rise with the total, and flicking and throwing each have their own', () => {
+  assert.equal(gradeRun('lap', 0).sign, 'green'); assert.equal(gradeRun('lap', 7000).sign, 'black'); assert.equal(gradeRun('lap', 7000, 'flick').sign, 'blue'); assert.equal(gradeRun('lap', 99999).next, null); assert.equal(gradeRun('chair', 9999, 'flick').next, 10000);
+  for (const c of Object.values(GRADES)) for (const t of Object.values(c)) assert.deepEqual(t, [...t].sort((a, b) => a - b));
+});
+
+test('variety beats one trick done over and over, and a run never pays a fortune', () => {
+  const run = (ids, o = {}) => { const r = new Run('lap', { control: 'flick' }); ids.forEach((id, i) => r.add(J(id, { landing: 'stomped', grab: Array.isArray(o.grab) ? o.grab[i % o.grab.length] : null }))); return r; };
+  const easy = run(['spin-bs-360', 'spin-fs-360', 'back1', 'front1', 'wild1', 'tame1', 'back1-bs-180', 'front1-fs-180']); const same = run(Array(8).fill('back3'), { grab: ['indy', 'mute', 'melon', 'stale'] });
+  assert.ok(easy.total > same.total * 2, `${easy.total} against ${same.total}`);
+  const top = run(['back3', 'front3', 'wild3', 'tame3', 'cork-bs-1080', 'cork-fs-1080', 'back2', 'front3'], { grab: ['truck'] }); assert.ok(top.flakes > easy.flakes && top.flakes < 60, `${easy.flakes} and ${top.flakes} flakes`); assert.equal(new Run('lap').flakes, 0);
 });
 
 test('S.N.O.W.: set, match, letters, passing the snow, and an end', () => {
@@ -73,7 +87,7 @@ test('every dog plays a whole game, and harder dogs win more', () => {
     for (let k = 0; k < N; k++) {
       const g = new Snow([{ name: 'You' }, { name: 'Dog', dog: true }]); let n = 0;
       while (!g.over) {
-        const j = g.turn === 1 ? dogThrow(g, level, rnd) : (() => { const want = g.phase === 'match' ? g.target.id : ALL_IDS.filter((i) => ['green', 'blue', 'black'].includes(rating(i)) && i !== 'air' && !g.used.includes(i))[Math.floor(rnd() * 12)]; const p = { green: 0.9, blue: 0.75, black: 0.5, double: 0.2 }[rating(want)]; return rnd() < p ? J(want) : { id: want, bail: 'edge' }; })();
+        const j = g.turn === 1 ? dogThrow(g, level, { rnd }) : (() => { const want = g.phase === 'match' ? g.target.id : ALL_IDS.filter((i) => ['green', 'blue', 'black'].includes(rating(i)) && i !== 'air' && !g.used.includes(i))[Math.floor(rnd() * 12)]; const p = { green: 0.9, blue: 0.75, black: 0.5, double: 0.2 }[rating(want)]; return rnd() < p ? J(want) : { id: want, bail: 'edge' }; })();
         const o = g.play(j); assert.ok(dogLine(o, 1, rnd).length > 0); assert.ok(++n < 400, 'game never ended');
       }
       wins += g.winner === 1;
@@ -82,6 +96,22 @@ test('every dog plays a whole game, and harder dogs win more', () => {
   }
   assert.ok(rate.puppy < rate.good && rate.good < rate.bad, JSON.stringify(rate));
   assert.ok(rate.puppy < 0.45 && rate.bad > 0.6, JSON.stringify(rate));
+});
+
+test('a dog learns from the riders he meets, so he stays beatable and stays worth beating', () => {
+  // How often three quite different riders land a trick of each colour.
+  const RIDERS = { new: { green: 0.75, blue: 0.5, black: 0.2, double: 0.05 }, handy: { green: 0.92, blue: 0.8, black: 0.55, double: 0.25 }, expert: { green: 0.99, blue: 0.96, black: 0.88, double: 0.65 } };
+  const SETS = { new: ['green', 'blue'], handy: ['blue', 'black'], expert: ['black', 'double'] };
+  for (const level of Object.keys(DOGS)) for (const [who, lands] of Object.entries(RIDERS)) {
+    const rnd = mulberry(11); let form = 0; let wins = 0; const N = 600; const own = ALL_IDS.filter((id) => id !== 'air' && SETS[who].includes(rating(id)));
+    for (let k = 0; k < N + 40; k++) {
+      const g = new Snow([{ name: 'You' }, { name: 'Dog', dog: true }]); let n = 0;
+      while (!g.over && n++ < 400) { if (g.turn === 1) { g.play(dogThrow(g, level, { rnd, form })); continue; } const fresh = own.filter((id) => !g.used.includes(id)); const want = g.phase === 'match' ? g.target.id : fresh[Math.floor(rnd() * fresh.length)] || own[0]; g.play(rnd() < lands[rating(want)] ? J(want) : { id: want, bail: 'edge' }); }
+      assert.ok(g.over, 'a game always ends'); const won = g.winner === 0; form = formAfter(level, form, won); if (k >= 40) wins += won;
+    }
+    const want = DOGS[level].down / (DOGS[level].up + DOGS[level].down); assert.ok(Math.abs(wins / N - want) < 0.12, `${who} beats ${level} ${Math.round((100 * wins) / N)}% of the time, meant to be ${Math.round(100 * want)}%`);
+  }
+  assert.equal(formAfter('good', 3.9, true), 4); assert.equal(formAfter('good', undefined, false), -0.5);
 });
 
 test('the pass deals one quest per tier, the same for everyone on a day', () => {

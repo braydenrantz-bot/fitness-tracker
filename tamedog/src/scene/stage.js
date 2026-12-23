@@ -1,14 +1,14 @@
 // The camera director. One world, one board, a few shots:
 //   home    board planted in the snow, mountain and wordmark behind
-//   deck    straight down on the board: what you see while holding the phone
-//   air     the board in front of you, spinning (flick mode)
+//   deck    stood over the board at the top of the run-in, waiting to go
+//   air     beside the board as it turns, looking down on it (flick mode)
 //   poster  the finished trick as a multi-exposure over the jump
 //   table   a trick on a loop, for the trickbook
 // Every shot is composed inside `frame`, the part of the screen the interface
 // leaves free, so the same picture works on a phone and on a desktop.
 
 import {
-  BufferGeometry, CanvasTexture, DoubleSide, DynamicDrawUsage, Float32BufferAttribute, LinearFilter, Mesh, MeshBasicMaterial,
+  BufferGeometry, CanvasTexture, DoubleSide, DynamicDrawUsage, Float32BufferAttribute, LinearFilter, Matrix4, Mesh, MeshBasicMaterial,
   NoToneMapping, PerspectiveCamera, PlaneGeometry, Quaternion, SRGBColorSpace, Vector3, WebGLRenderer,
 } from '../../vendor/three.js';
 import { World, loadInkMap, groundY, KICKER } from './world.js';
@@ -24,7 +24,7 @@ const inOut = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
 
 // Phone frame (x right, y away, z up) to three.js (x right, y up, -z away).
 const toThree = (q, out = new Quaternion()) => out.set(q[1], q[3], -q[2], q[0]);
-const tQ = new Quaternion(); const tQ2 = new Quaternion(); const tQ3 = new Quaternion(); const tV = new Vector3(); const tV2 = new Vector3();
+const tQ = new Quaternion(); const tQ2 = new Quaternion(); const tV = new Vector3(); const tV2 = new Vector3();
 const pos = new Vector3(); const look = new Vector3();
 
 /** Attitude along a recorded path at fraction u. */
@@ -62,6 +62,7 @@ export class Stage {
     this.low = low;
     this.sharp = 1; // share of the full resolution, lowered on slow phones
     this.camera = new PerspectiveCamera(40, 1, 0.05, 900);
+    this.still = new PerspectiveCamera(40, 1, 0.05, 900); // the waiting view without the sway, to measure swipes by
     this.world = new World(r, maps, sky);
     this.scene = this.world.scene;
     this.board = new Board(null);
@@ -105,7 +106,7 @@ export class Stage {
     if (this.skyId === id) return;
     this.world.setSky(id); this.skyId = id = this.world.skyId;
     this.#paintWord();
-    this.trail.material.color.set(this.palette.paper);
+    this.trail.material.color.set(this.palette.word || this.palette.paper);
   }
 
   get palette() { return this.world.palette; }
@@ -125,7 +126,7 @@ export class Stage {
   #paintWord() {
     const c = this.wordCanvas.getContext('2d');
     c.clearRect(0, 0, 1536, 512);
-    fitType(c, 'TAMEDOG', 768, 256, 1500, 470, { fill: this.palette.paper });
+    fitType(c, 'TAMEDOG', 768, 256, 1500, 470, { fill: this.palette.word || this.palette.paper });
     this.wordTex.needsUpdate = true;
   }
 
@@ -189,37 +190,81 @@ export class Stage {
     this.word.visible = this.mound.visible = shot === 'home';
     this.trail.visible = false;
     this.shadow.visible = shot !== 'poster';
-    this.board.visible = true;
+    this.board.visible = true; this.board.glow(0);
     if (shot !== 'poster') { this.#clearGhosts(); this.replay = null; }
     if (shot === 'rack') this.word.visible = false;
     this.world.fill.intensity = { rack: 1.5, table: 0.9, home: 0.45, deck: 0.25 }[shot] || 0;
-    const k = this.world.kicker;
-    k.visible = shot === 'air' || shot === 'poster';
-    k.position.set(0, 0, 0); k.rotation.y = 0;
-    // At home the summit stands under the M, clear of the board.
-    this.world.peak.rotation.y = this.world.wood.rotation.y = shot === 'home' ? 4.6 * DEG : 0;
-    this.world.snowMat.uniforms.groom.value = shot === 'poster' || shot === 'home' ? 0.55 : 1;
+    const roll = { deck: DECK, air: AIR }[shot]; this.world.roll(roll?.bend, roll?.from, roll?.far);
+    const k = this.world.kicker; const s = shot === 'deck' ? DECK.jump.size : 1; const { marks } = k.userData;
+    k.visible = shot === 'deck' || shot === 'poster'; marks.position.y = 0;
+    k.position.set(0, 0, 0); k.rotation.y = 0; k.scale.setScalar(s);
+    if (shot === 'deck') { // a small jump close by reads as a big one far off
+      const lip = DECK.jump.z + KICKER.z1 * s; k.position.set(0, groundY(0, lip) - s * groundY(0, KICKER.z1) - 0.02, DECK.jump.z); marks.position.y = (this.world.land(0, lip) - groundY(0, lip)) / s;
+    }
+    // At home the summit stands under the M, clear of the board; before a jump it stands beside the kicker.
+    this.world.peak.rotation.y = this.world.wood.rotation.y = ({ home: 4.6, deck: DECK.summit, air: AIR.summit }[shot] || 0) * DEG;
+    this.world.snowMat.uniforms.groom.value = shot === 'poster' || shot === 'home' ? 0.55 : 0.8;
   }
 
   home(blend = 0) { this.#cut('home', blend); }
 
   deck(blend = 0) { this.#cut('deck', blend); this.pop = 0; this.show = null; }
 
-  /** Act out a trick on the deck, over and over, as your phone should do it. */
-  demo(path, { loop = 1.2, rest = 2.6 } = {}) { this.show = path && { path, loop, rest, t: -0.7 }; }
+  /** Act a trick out over the jump, again and again. */
+  demo(path, { loop = 1.2, rest = 1.5 } = {}) {
+    this.#clearGhosts(); this.show = path && { path, loop, rest, t: -0.7 }; if (!path) return;
+    const g = this.board.ghost(); g.visible = false; this.scene.add(g); this.ghosts.push(g);
+  }
 
-  /** The middle of the deck board and half its length, in CSS pixels. */
-  deckSpot() {
-    const f = this.frame; const slim = f.w / f.h; const d = Math.max(3.55, 1.05 / Math.max(0.2, slim));
-    return { x: f.x + f.w / 2, y: f.y + f.h / 2, half: ((LEN / 2) * (f.h / 2)) / (Math.tan(15 * DEG) * (d + 0.04)) };
+  #act(dt) {
+    const s = this.show; const [g] = this.ghosts; if (!g) return; s.t += dt; if (s.t > s.loop + s.rest) s.t = 0;
+    const k = s.t / s.loop; const lead = 0.16 / s.loop; g.visible = k > -lead && k < 1 + lead; if (!g.visible) return;
+    const u = clamp01(k); const size = Math.min(1, (k + lead) / lead, (1 + lead - k) / lead);
+    g.scale.setScalar(Math.max(0.01, DECK.jump.show * size)); g.position.set(0, groundY(0, DECK.z) + DECK.jump.high + 1.6 * u * (1 - u), DECK.jump.at);
+    sampleQ(s.path, inOutSine(u), g.quaternion); if (this.switched) g.quaternion.premultiply(tQ.setFromAxisAngle(Y, Math.PI));
+  }
+
+  /**
+   * The waiting board on the screen, both ways: at(x, y) is the pixel of a spot
+   * on it, under(px, py) the spot below a pixel. Spots are measured from the
+   * middle of the board in half lengths: x to the right, y toward the nose end.
+   */
+  deckMap() {
+    const c = this.still; this.#deckView(c, 0, 0); c.position.copy(pos); c.up.copy(Y); c.lookAt(look); c.updateMatrixWorld();
+    const there = new Matrix4().multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse); const back = there.clone().invert(); const eye = c.position.clone();
+    const { w, h } = this; const L = LEN / 2; const top = groundY(0, DECK.z) + DECK.lift + 0.016;
+    return {
+      at(x, y) { const v = new Vector3(x * L, top, DECK.z - y * L).applyMatrix4(there); return { x: ((v.x + 1) / 2) * w, y: ((1 - v.y) / 2) * h }; },
+      under(px, py) { const v = new Vector3((px / w) * 2 - 1, 1 - (py / h) * 2, 0.5).applyMatrix4(back).sub(eye).normalize(); const k = (top - eye.y) / Math.min(v.y, -0.16); return { x: (eye.x + v.x * k) / L, y: (DECK.z - eye.z - v.z * k) / L }; }, // the sky counts as a long way off
+    };
+  }
+
+  // Stood over the tail, looking past the nose at the jump.
+  #deckView(c, tx, ty) {
+    this.#lens(c, DECK.fov); const y = groundY(0, DECK.z) + DECK.lift + DECK.up;
+    pos.set(tx * 0.10, y + ty * 0.03, DECK.z + DECK.back); look.set(tx * 0.03, y - Math.tan(DECK.pitch * DEG) * 2, pos.z - 2);
   }
 
   /** A nudge to the board on the deck, e.g. when a finger lands on it. */
   nudge(v) { this.pop = v; }
 
-  air(blend = 0) { this.#cut('air', blend); this.airQ = this.airQ || new Quaternion(); this.airQ.identity(); this.airY = 0; }
+  air(blend = 0) { this.#cut('air', blend); this.airQ = this.airQ || new Quaternion(); this.airQ.identity(); this.airY = 0; this.down = null; }
 
-  setAir(q, height) { toThree(q, this.airQ); this.airY = height; }
+  /** near: how good a moment this is to land, 0 to 1. The board's edge lights up. */
+  setAir(q, height, near = 0) { toThree(q, this.airQ); this.airY = height; this.board.glow(near); }
+
+  /** The tap: from wherever it is, the board comes down. what: stomped | clean | sketchy | bail */
+  touchdown(what) {
+    const bail = what === 'bail'; const face = tV.set(0, 0, -1).applyQuaternion(this.airQ); const flat = new Quaternion().setFromAxisAngle(Y, face.z > 0 ? Math.PI : 0);
+    this.down = { t: 0, from: this.airY, q: this.airQ.clone(), flat, bail, hit: false }; this.board.glow(what === 'stomped' ? 1 : what === 'clean' ? 0.5 : 0, what === 'clean' ? '#ffffff' : undefined);
+  }
+
+  // Down in a tenth of a second and flat, or not flat and over it goes.
+  #settle(dt) {
+    const d = this.down; d.t += dt; const k = clamp01(d.t / 0.11); const snow = 0.03 - AIR.lift; this.airY = snow + (d.from - snow) * (1 - k * k);
+    if (d.bail) { const past = Math.max(0, d.t - 0.11); this.airQ.copy(d.q).premultiply(tQ.setFromAxisAngle(X, -past * 9)).premultiply(tQ.setFromAxisAngle(Z, past * 5)); this.airY += 0.9 * past * Math.max(0, 1 - past * 1.6); } else this.airQ.copy(d.q).slerp(d.flat, k);
+    if (k >= 1 && !d.hit) { d.hit = true; this.world.splash(tV.set(0, groundY(0, AIR.z) + 0.05, AIR.z), d.bail ? 1.5 : 1); }
+  }
 
   /** One board turning slowly, for the shop. */
   rack() { this.#cut('rack', 0); this.shadow.visible = false; }
@@ -232,7 +277,7 @@ export class Stage {
    */
   poster(path, { bail = false, switched = false, duration = 1.05, instant = false } = {}) {
     this.#cut('poster', 0);
-    const n = Math.round(Math.min(8, Math.max(5, 4.4 + turning(path) / 240)));
+    const slim = this.frame.w / this.frame.h < 0.95; const n = slim ? 5 : Math.round(Math.min(8, Math.max(5, 4.4 + turning(path) / 240)));
     this.replay = { path, bail, switched, duration, n, landed: false };
     this.#compose();
     this.#clearGhosts();
@@ -268,9 +313,18 @@ export class Stage {
       P.setXYZ(i * 4 + 2, b.x + side.x, b.y + side.y, b.z + side.z); P.setXYZ(i * 4 + 3, b.x - side.x, b.y - side.y, b.z - side.z);
     }
     P.needsUpdate = true;
-    this.ghosts.forEach((g, i) => { if (g.visible) this.#pose(i / this.ghosts.length, g); });
+    this.#space(); this.ghosts.forEach((g, i) => { if (g.visible) this.#pose(this.#when(i), g); });
     c.position.copy(keep[0]); c.quaternion.copy(keep[1]);
   }
+
+  // When along the flight each frozen board is caught: equal steps along the arc
+  // as it looks on the screen, or the ones near the top would sit on each other.
+  #space() {
+    const N = 48; const at = [0]; const a = new Vector3(); let px = 0; let py = 0; const k = this.camera.aspect;
+    for (let i = 0; i <= N; i++) { this.#arcAt(i / N, a); a.project(this.camera); if (i) at.push(at[i - 1] + Math.hypot((a.x - px) * k, a.y - py)); px = a.x; py = a.y; }
+    this.replay.at = Array.from({ length: this.replay.n - 1 }, (_, g) => { const d = (at[N] * g) / (this.replay.n - 1); let i = 1; while (i < N && at[i] < d) i++; return (i - 1 + (d - at[i - 1]) / (at[i] - at[i - 1] || 1)) / N; });
+  }
+  #when(i) { return this.replay.at[i] ?? i / this.ghosts.length; }
 
   #arcAt(u, out) {
     const { a, m, b } = this.replay.arc; const v = 1 - u;
@@ -311,26 +365,17 @@ export class Stage {
 
     if (this.shot === 'home') this.#homeView(t, tx, ty);
     else if (this.shot === 'deck') {
-      this.#lens(c, 30);
-      // Straight down at your own board.
-      const slim = this.frame.w / this.frame.h;
-      const d = Math.max(3.55, 1.05 / Math.max(0.2, slim)); const z0 = 4;
-      const g = groundY(0, z0);
-      pos.set(tx * 0.12, g + 0.30 + d, z0 + ty * 0.12); look.set(0, g + 0.30, z0); c.up.set(0, 0, -1);
-      this.pop *= Math.exp(-dt * 9);
-      b.position.set(0, g + 0.26 + Math.sin(t * 1.7) * 0.012 + this.pop * 0.12, z0);
-      b.quaternion.setFromAxisAngle(Z, -tx * 0.10).multiply(tQ.setFromAxisAngle(X, ty * 0.07));
+      this.#deckView(c, tx, ty); const z = DECK.z; this.pop *= Math.exp(-dt * 9);
+      b.position.set(0, groundY(0, z) + DECK.lift + this.pop * 0.08, z);
+      b.quaternion.setFromAxisAngle(Z, -tx * 0.10).multiply(tQ.setFromAxisAngle(X, ty * 0.05 + Math.atan((groundY(0, z - 0.6) - groundY(0, z + 0.6)) / 1.2)));
       if (this.switched) b.quaternion.multiply(tQ.setFromAxisAngle(Y, Math.PI));
-      if (this.show) {
-        const s = this.show; s.t += dt; if (s.t > s.loop + s.rest) s.t = 0;
-        const k = s.t / s.loop;
-        if (k > 0 && k < 1) { b.quaternion.premultiply(sampleQ(s.path, inOutSine(k), tQ3)); b.position.y += 1.5 * k * (1 - k); }
-      }
+      if (this.show) this.#act(dt);
     } else if (this.shot === 'air') {
-      this.#lens(c, 42);
-      pos.set(0.1 + tx * 0.1, 2.7, 4.7); look.set(0, 2.62 + this.airY * 0.18, -4);
-      b.position.set(0, 1.75 + this.airY, 0.6);
-      b.quaternion.copy(this.airQ);
+      if (this.down) this.#settle(dt);
+      this.#lens(c, AIR.fov); const f = this.frame; const k = 1.62 * (f.h / 2 / Math.tan((AIR.fov / 2) * DEG)); const d = Math.max(k / (0.92 * f.w), k / (0.70 * f.h)); // as near as a board stood on end or turned across allows
+      const y = groundY(0, AIR.z) + AIR.lift + this.airY; b.position.set(0, y, AIR.z); b.quaternion.copy(this.airQ);
+      const el = AIR.el * DEG; const az = AIR.az * DEG; const follow = groundY(0, AIR.z) + AIR.lift + Math.max(0, this.airY) * 0.86; // it lets a landing board drop out of the middle
+      pos.set(Math.sin(az) * Math.cos(el) * d + tx * 0.1, follow + Math.sin(el) * d, AIR.z + Math.cos(az) * Math.cos(el) * d); look.set(0, follow, AIR.z);
       if (this.switched) b.quaternion.premultiply(tQ.setFromAxisAngle(Y, Math.PI));
     } else if (this.shot === 'table') {
       this.#lens(c, 30);
@@ -392,7 +437,7 @@ export class Stage {
     this.#pose(u, this.board);
     this.trail.visible = true;
     this.trail.geometry.setDrawRange(0, Math.floor(u * 60) * 6);
-    this.ghosts.forEach((g, i) => { const gu = i / this.ghosts.length; if (u >= gu && !g.visible) { this.#pose(gu, g); g.visible = true; } });
+    this.ghosts.forEach((g, i) => { const gu = this.#when(i); if (u >= gu && !g.visible) { this.#pose(gu, g); g.visible = true; } });
     if (u >= 1 && !r.landed) {
       r.landed = true;
       if (!r.quiet) this.world.splash(this.board.position, r.bail ? 1.5 : 1);
@@ -404,5 +449,8 @@ export class Stage {
 }
 
 const POSTER_FOV = 34;
+// The land rolls away in front of these two cameras, so that a view down at the board still has the mountains in it.
+export const DECK = { z: 4, lift: 0.045, fov: 72, up: 1.76, back: 1.34, pitch: 35, bend: 0.042, from: 3.1, far: 0.7, summit: 12, jump: { z: 0.7, size: 0.5, show: 1.05, high: 0.12, at: 0.4 } };
+export const AIR = { summit: 0, z: 0.6, lift: 0.75, fov: 40, el: 34, az: 32, bend: 0.012, from: 4, far: 0.5 };
 const HOME_FOV = 24.5;
 const HOME_Z = -1.2;

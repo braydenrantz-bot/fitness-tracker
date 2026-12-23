@@ -1,6 +1,8 @@
 // Board graphics, drawn in code. Each design paints a top sheet and a base on a
-// 512 x 2268 canvas with the nose at the top. `wear` lets a design react to the
-// player's record (the cracked screen gets worse with every bail).
+// 512 x 2268 canvas with the nose at the top. The bindings cover 0.28 to 0.39 and
+// 0.61 to 0.72 of the length, so words keep to the nose, the tail and the middle.
+// `wear` lets a design react to the player's record (the cracked screen gets
+// worse with every bail).
 
 import { ASPECT } from './board.js';
 import { drawDogHead } from '../ui/dog.js';
@@ -119,14 +121,13 @@ export const DESIGNS = [
     wall: NAVY, frame: NAVY, accent: CREAM,
     top(c) {
       rect(c, 0, 0, W, H, RED);
-      // Speed stripes wrapping off the nose.
+      // Speed stripes wrapping off the nose, and off the tail the other way.
       const band = (o, w, f) => { c.strokeStyle = f; c.lineWidth = w; c.beginPath(); c.moveTo(-40, H * 0.245 + o); c.bezierCurveTo(W * 0.35, H * 0.235 + o, W * 0.62, H * 0.20 + o, W + 40, H * 0.135 + o); c.stroke(); };
-      c.fillStyle = NAVY; c.beginPath(); c.moveTo(0, 0); c.lineTo(W, 0); c.lineTo(W, H * 0.128); c.bezierCurveTo(W * 0.62, H * 0.195, W * 0.35, H * 0.228, 0, H * 0.238); c.closePath(); c.fill();
-      band(26, 26, CREAM); band(66, 26, SUN); band(106, 26, '#ff8a2a');
+      const end = () => { c.fillStyle = NAVY; c.beginPath(); c.moveTo(0, 0); c.lineTo(W, 0); c.lineTo(W, H * 0.128); c.bezierCurveTo(W * 0.62, H * 0.195, W * 0.35, H * 0.228, 0, H * 0.238); c.closePath(); c.fill(); band(26, 26, CREAM); band(66, 26, SUN); band(106, 26, '#ff8a2a'); };
+      end(); c.save(); c.translate(W, H); c.rotate(PI); end(); c.restore();
       drawDogHead(c, W / 2, H * 0.098, 300, CREAM, NAVY);
-      lengthwise(c, 'TAMEDOG', W / 2, H * 0.60, H * 0.60, W * 0.60, { fill: CREAM });
-      rect(c, 0, H * 0.925, W, 22, NAVY); rect(c, 0, H * 0.925 + 36, W, 200, NAVY);
-      small(c, '156', W / 2, H * 0.958, 64, CREAM, { track: 10 });
+      lengthwise(c, 'TAME', W / 2 - 101, H / 2, H * 0.208, 176, { fill: CREAM }); lengthwise(c, 'DOG', W / 2 + 101, H / 2, H * 0.208, 176, { fill: CREAM });
+      fitType(c, '156', W / 2, H * 0.914, 216, 104, { fill: CREAM });
     },
     base(c) {
       rect(c, 0, 0, W, H, SUN);
@@ -260,7 +261,7 @@ export const DESIGNS = [
         c.lineTo(0, 0); c.closePath(); c.fill();
       });
       c.fillStyle = 'rgba(255,255,255,.28)'; for (const x of [60, 206, 352]) { c.beginPath(); c.roundRect(x, H * 0.02, 14, H * 0.16, 7); c.fill(); }
-      lengthwise(c, 'HOT WAX', W / 2, H * 0.215, H * 0.30, W * 0.42, { fill: '#5a1f12' });
+      lengthwise(c, 'HOT', W / 2 - 86, H * 0.170, H * 0.19, 148, { fill: '#fff0cf' }); lengthwise(c, 'WAX', W / 2 + 86, H * 0.170, H * 0.19, 148, { fill: '#fff0cf' });
       disc(c, W / 2, H * 0.90, 96, '#c23a1c'); disc(c, W / 2, H * 0.90, 74, '#fff0cf'); disc(c, W / 2, H * 0.90, 52, '#ee7a1d');
     },
     base(c) { const cols = ['#5a1f12', '#c23a1c', '#ee7a1d', '#fbb034', '#fff0cf']; for (let i = 0; i < 40; i++) rect(c, 0, (i * H) / 40, W, H / 40 + 1, cols[Math.abs((i % 8) - 4)]); },
@@ -272,7 +273,9 @@ export const DESIGNS = [
       rect(c, 0, 0, W, H, '#ffcf0d');
       const haz = (y0, h) => { c.save(); c.beginPath(); c.rect(0, y0, W, h); c.clip(); rect(c, 0, y0, W, h, '#14161c'); for (let i = -6; i < 14; i++) poly(c, [[i * 96, y0 + h], [i * 96 + 48, y0 + h], [i * 96 + 48 + h, y0], [i * 96 + h, y0]], '#ffcf0d'); c.restore(); rect(c, 0, y0 - 12, W, 12, '#14161c'); rect(c, 0, y0 + h, W, 12, '#14161c'); };
       haz(H * 0.13, 150); haz(H * 0.80, 150);
-      lengthwise(c, 'SLOW', W / 2, H * 0.495, H * 0.53, W * 0.70, { fill: '#14161c' });
+      // Painted long, the way it is on a road, to be read from upstream.
+      fitType(c, 'SLOW', W / 2, H / 2, W * 0.76, H * 0.205, { fill: '#14161c' });
+      for (const y of [0.222, 0.246, 0.752, 0.776]) poly(c, [[W / 2 - 120, H * y + 26], [W / 2, H * y - 18], [W / 2 + 120, H * y + 26], [W / 2 + 120, H * y + 2], [W / 2, H * y - 42], [W / 2 - 120, H * y + 2]], '#14161c');
       // Merging trails sign on the nose.
       c.save(); c.translate(W / 2, H * 0.068); c.rotate(PI / 4); c.fillStyle = '#14161c'; c.beginPath(); c.roundRect(-92, -92, 184, 184, 18); c.fill(); c.fillStyle = '#ffcf0d'; c.beginPath(); c.roundRect(-80, -80, 160, 160, 12); c.fill(); c.restore();
       fitType(c, '!', W / 2, H * 0.068, 34, 104, { fill: '#14161c' });
@@ -288,10 +291,9 @@ export const DESIGNS = [
       rect(c, 0, 0, W, H * 0.215, '#e2467a'); for (let i = 0; i < 14; i++) rect(c, 0, H * 0.215 + i * 9, W, 9 - i * 0.62, '#e2467a');
       disc(c, W / 2, H * 0.062, 34, '#fbfaf3'); c.strokeStyle = '#22264a'; c.lineWidth = 8; c.beginPath(); c.arc(W / 2, H * 0.062, 34, 0, 7); c.stroke();
       fitType(c, 'ALL', W / 2, H * 0.118, W * 0.62, 92, { fill: '#fbfaf3' }); fitType(c, 'DAY', W / 2, H * 0.172, W * 0.62, 92, { fill: '#fbfaf3' });
-      small(c, 'ADULT', 60, H * 0.292, 46, '#22264a', { align: 'left', track: 3 }); small(c, 'No. 0720', W - 60, H * 0.292, 46, '#e2467a', { align: 'right' });
-      rect(c, 60, H * 0.31, W - 120, 5, '#22264a');
-      fitType(c, 'DEC', W * 0.30, H * 0.352, 150, 66, { fill: '#22264a' }); fitType(c, '24', W * 0.70, H * 0.352, 150, 66, { fill: '#22264a' });
-      lengthwise(c, 'GOOD ALL SEASON', W * 0.34, H * 0.575, H * 0.33, 92, { fill: '#22264a' }); lengthwise(c, 'NOT GOOD AT LANDING', W * 0.62, H * 0.575, H * 0.33, 58, { fill: '#e2467a' });
+      small(c, 'ADULT', 58, H * 0.258, 46, '#22264a', { align: 'left', track: 3 }); small(c, 'No. 0720', W - 58, H * 0.258, 46, '#e2467a', { align: 'right' });
+      fitType(c, 'DEC', W * 0.325, H * 0.414, 158, 82, { fill: '#22264a' }); fitType(c, '24', W * 0.690, H * 0.414, 158, 82, { fill: '#22264a' }); rect(c, 78, H * 0.440, W - 156, 6, '#22264a');
+      lengthwise(c, 'GOOD ALL', W * 0.255, H * 0.527, H * 0.150, 92, { fill: '#22264a' }); lengthwise(c, 'SEASON', W * 0.475, H * 0.527, H * 0.150, 92, { fill: '#22264a' }); lengthwise(c, 'NOT GOOD', W * 0.655, H * 0.527, H * 0.150, 50, { fill: '#e2467a' }); lengthwise(c, 'AT LANDING', W * 0.785, H * 0.527, H * 0.150, 50, { fill: '#e2467a' });
       const r = rng(720); let y = H * 0.775; while (y < H * 0.905) { const h = 4 + Math.floor(r() * 4) * 5; rect(c, 62, y, W - 124, h, '#22264a'); y += h + 4 + Math.floor(r() * 3) * 5; }
       small(c, '0 720 1080 360 6', W / 2, H * 0.925, 36, '#22264a', { track: 4 });
       for (let i = 0; i < 9; i++) disc(c, 28 + i * 57, H * 0.752, 9, '#c9c8bd');
@@ -302,17 +304,17 @@ export const DESIGNS = [
     id: 'firstchair', name: 'First Chair', price: 450, blurb: 'Coffee is a wax temperature.',
     wall: '#3c2160', frame: '#3c2160', accent: '#ffb45e',
     top(c) {
-      const cx = W / 2; const cy = H * 0.67; rect(c, 0, 0, W, H, '#ff8f6b');
+      const cx = W / 2; const cy = H * 0.50; rect(c, 0, 0, W, H, '#ff8f6b');
       const cols = ['#ffb45e', '#ff7d63']; const N = 40;
       for (let i = 0; i < N; i++) { const a = (i / N) * PI * 2; const b = ((i + 1) / N) * PI * 2; poly(c, [[cx, cy], [cx + Math.cos(a) * 2600, cy + Math.sin(a) * 2600], [cx + Math.cos(b) * 2600, cy + Math.sin(b) * 2600]], cols[i % 2]); }
-      const g = c.createLinearGradient(0, 0, 0, H * 0.6); g.addColorStop(0, 'rgba(90,40,130,.92)'); g.addColorStop(0.5, 'rgba(200,70,120,.55)'); g.addColorStop(1, 'rgba(255,120,90,0)'); c.fillStyle = g; c.fillRect(0, 0, W, H * 0.6);
-      disc(c, cx, cy, 206, '#ffd07a'); disc(c, cx, cy, 158, '#fff1c4');
-      poly(c, [[0, H * 0.735], [120, H * 0.685], [210, H * 0.712], [330, H * 0.655], [430, H * 0.70], [W, H * 0.68], [W, H], [0, H]], '#a93d74');
-      poly(c, [[330, H * 0.655], [372, H * 0.677], [340, H * 0.70], [300, H * 0.688]], '#ffd7a8'); poly(c, [[120, H * 0.685], [146, H * 0.698], [120, H * 0.715], [92, H * 0.700]], '#ffd7a8');
-      const r = rng(3); for (const [y, h, col, st] of [[0.775, 110, '#7a2c6a', 24], [0.84, 170, '#552258', 34], [0.92, 240, '#3c2160', 46]]) { rect(c, 0, H * y, W, H, col); for (let x = -10; x < W + 30; x += st) pine(c, x + r() * 12, H * y + 8, h * (0.7 + r() * 0.6), col, 5); }
+      const g = c.createLinearGradient(0, 0, 0, H * 0.44); g.addColorStop(0, 'rgba(90,40,130,.92)'); g.addColorStop(0.5, 'rgba(200,70,120,.55)'); g.addColorStop(1, 'rgba(255,120,90,0)'); c.fillStyle = g; c.fillRect(0, 0, W, H * 0.44);
+      disc(c, cx, cy, 196, '#ffd07a'); disc(c, cx, cy, 150, '#fff1c4');
+      poly(c, [[0, H * 0.590], [120, H * 0.545], [210, H * 0.572], [330, H * 0.515], [430, H * 0.560], [W, H * 0.540], [W, H], [0, H]], '#a93d74');
+      poly(c, [[330, H * 0.515], [372, H * 0.537], [340, H * 0.560], [300, H * 0.548]], '#ffd7a8'); poly(c, [[120, H * 0.545], [146, H * 0.558], [120, H * 0.575], [92, H * 0.560]], '#ffd7a8');
+      const r = rng(3); for (const [y, h, col, st] of [[0.665, 130, '#7a2c6a', 26], [0.770, 200, '#552258', 38], [0.885, 280, '#3c2160', 52]]) { rect(c, 0, H * y, W, H, col); for (let x = -10; x < W + 30; x += st) pine(c, x + r() * 12, H * y + 8, h * (0.7 + r() * 0.6), col, 5); }
       // The chair, on its cable.
-      c.strokeStyle = '#3c2160'; c.lineWidth = 7; c.beginPath(); c.moveTo(-10, H * 0.42); c.lineTo(W + 10, H * 0.23); c.stroke();
-      const x = W * 0.42; const y = H * 0.341; c.lineWidth = 9; c.lineCap = 'round'; c.beginPath(); c.moveTo(x, y); c.lineTo(x, y + 90); c.moveTo(x - 74, y + 92); c.lineTo(x + 74, y + 92); c.moveTo(x - 72, y + 92); c.lineTo(x - 72, y + 180); c.moveTo(x + 72, y + 92); c.lineTo(x + 72, y + 180); c.stroke();
+      c.strokeStyle = '#3c2160'; c.lineWidth = 7; c.beginPath(); c.moveTo(-10, H * 0.172); c.lineTo(W + 10, H * 0.062); c.stroke();
+      const x = W * 0.46; const y = H * 0.1215; c.lineWidth = 9; c.lineCap = 'round'; c.beginPath(); c.moveTo(x, y); c.lineTo(x, y + 90); c.moveTo(x - 74, y + 92); c.lineTo(x + 74, y + 92); c.moveTo(x - 72, y + 92); c.lineTo(x - 72, y + 180); c.moveTo(x + 72, y + 92); c.lineTo(x + 72, y + 180); c.stroke();
       c.fillStyle = '#3c2160'; c.beginPath(); c.roundRect(x - 78, y + 138, 156, 42, 8); c.fill(); c.beginPath(); c.roundRect(x - 78, y + 184, 156, 16, 8); c.fill();
       for (const dx of [-34, 34]) { disc(c, x + dx, y + 114, 21, '#3c2160'); c.beginPath(); c.roundRect(x + dx - 24, y + 132, 48, 64, 12); c.fill(); c.beginPath(); c.roundRect(x + dx - 14, y + 190, 24, 62, 8); c.fill(); }
       c.beginPath(); c.roundRect(x - 78, y + 248, 150, 12, 6); c.fill();
@@ -337,7 +339,7 @@ export const DESIGNS = [
     base(c) { rect(c, 0, 0, W, H, '#fbd9cf'); const pad = (x, y, s, rot) => { c.save(); c.translate(x, y); c.rotate(rot); c.scale(s, s); c.fillStyle = '#7c2d18'; c.beginPath(); c.ellipse(0, 26, 58, 46, 0, 0, 7); c.fill(); for (const [a, b, q] of [[-62, -26, -0.4], [-24, -62, -0.12], [24, -62, 0.12], [62, -26, 0.4]]) { c.beginPath(); c.ellipse(a, b, 21, 29, q, 0, 7); c.fill(); } c.restore(); }; [[0.32, 0.09, 0.2], [0.68, 0.23, -0.15], [0.32, 0.37, 0.2], [0.68, 0.51, -0.15], [0.32, 0.65, 0.2], [0.68, 0.79, -0.15], [0.36, 0.92, 0.2]].forEach(([x, y, a]) => pad(W * x, H * y, 1.35, a)); },
   },
   {
-    id: 'podium', name: 'Podium', price: 1200, blurb: 'Tasteful, for a trophy.', metal: 0.92, rough: 0.24, clearcoat: 0.4,
+    id: 'podium', name: 'Podium', price: 1200, blurb: 'Tasteful, for a trophy.', metal: 0.42, rough: 0.26,
     wall: '#7a5210', frame: '#14120e', accent: '#d9a62e',
     top(c) {
       const g = c.createLinearGradient(0, 0, W, H); for (let i = 0; i <= 12; i++) g.addColorStop(i / 12, i % 2 ? '#f7d06a' : '#d79a24'); c.fillStyle = g; c.fillRect(0, 0, W, H);
@@ -347,8 +349,8 @@ export const DESIGNS = [
       const leaf = (x, y, a) => { c.save(); c.translate(x, y); c.rotate(a); c.fillStyle = ink; c.beginPath(); c.moveTo(0, 0); c.quadraticCurveTo(26, -22, 66, 0); c.quadraticCurveTo(26, 22, 0, 0); c.fill(); c.restore(); };
       for (const s of [-1, 1]) for (let i = 0; i < 9; i++) { const a = PI / 2 + s * (0.42 + i * 0.27); const x = W / 2 + Math.cos(a) * 172; const y = H * 0.5 + Math.sin(a) * 190; leaf(x, y, a + s * (PI / 2) - s * 0.55); leaf(x, y, a + s * (PI / 2) + s * 0.55); }
       drawDogHead(c, W / 2, H * 0.115, 240, ink, '#eebb48');
-      lengthwise(c, 'TOP OF THE BOX', W / 2, H * 0.80, H * 0.27, 120, { fill: ink });
-      c.save(); c.translate(0, 0); for (let i = 0; i < 9; i++) rect(c, 70, H * 0.235 + i * 34, W - 140, 12, ink); c.restore();
+      for (let i = 0; i < 4; i++) { rect(c, 84, H * 0.202 + i * 34, W - 168, 12, ink); rect(c, 84, H * 0.734 + i * 34, W - 168, 12, ink); }
+      fitType(c, 'TOP OF', W / 2, H * 0.835, W * 0.56, 84, { fill: ink }); fitType(c, 'THE BOX', W / 2, H * 0.883, W * 0.56, 84, { fill: ink });
     },
     base(c) { stripeBase(c, '#14120e', 'WINNER', '#f0bd4a', '#f0bd4a'); },
   },

@@ -1,22 +1,35 @@
 // Playing: wait for a throw, show it as a poster, keep the score, repeat.
 // One controller runs Free Ride, Park Lap, Last Chair and S.N.O.W.
 
-import { h, raw, num, countUp, holdable, calm } from '../ui/dom.js';
+import { h, raw, num, plural, countUp, holdable, calm } from '../ui/dom.js';
 import { ICONS, SIGNS } from '../ui/icons.js';
 import { lockup } from '../ui/type.js';
 import { dogHeadSVG } from '../ui/dog.js';
-import { ALL_IDS, BAILS, GRABS, LANDINGS, basePoints, coach, howTo, inBook, nameParts, parseId, rating, trickName, grabSpots } from '../core/tricks.js';
+import { Gauge, Guide, grabLabels, strokeIcon } from '../ui/flickhud.js';
+import { ALL_IDS, BAILS, GRABS, LANDINGS, basePoints, coach, howTo, inBook, nameParts, parseId, rating, trickName } from '../core/tricks.js';
 import { idealPath, withRates } from '../core/sim.js';
-import { FLOW_MAX, Run } from '../game/rules.js';
-import { LETTERS, Snow, dogLine, dogThrow } from '../game/snow.js';
+import { FLOW_MAX, MONEY_MULT, NEW_TRICK, Run } from '../game/rules.js';
+import { LETTERS, Snow, dogLine, dogThrow, formAfter } from '../game/snow.js';
 import { ThrowInput } from '../input/throw.js';
-import { FlickInput, LATE, flightAt, heightAt, howToFlick, levels, strokeFor } from '../input/flick.js';
+import { FlickInput, LATE, coachFlick, flightAt, heightAt, howToFlick, promise, strokeFor, swipeFault, timing } from '../input/flick.js';
+import { sharePoster } from '../platform/share.js';
 import { Results, SnowResult } from '../ui/results.js';
 import { Home } from '../ui/home.js';
 
-const REPLAY = 0.95;
-const FLICK_AID = '<svg class="aid" viewBox="0 0 54 54" aria-hidden="true"><rect x="19" y="3" width="16" height="48" rx="8" fill="none" stroke="currentColor" stroke-width="2.600"/><path d="M9 30C15 14 32 10 45 17" fill="none" stroke="#ffc22e" stroke-width="4" stroke-linecap="round"/><path d="M38 9.500 46.500 17.500 36.500 23" fill="none" stroke="#ffc22e" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const REPLAY = { throw: 0.95, flick: 0.75 }; // s for the poster to fill up
+const HOLD = 0.45; // s a flicked landing stays on screen first: this is where you learn how your timing was
+const GRABS_AFTER = 3; // flicking shows no grab names until this many tricks are landed
 const THROW_AID = '<svg class="aid" viewBox="0 0 54 54" aria-hidden="true"><path d="M8 45c6 5 32 5 38 0" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><rect x="21" y="19" width="12" height="22" rx="3" transform="rotate(24 27 30)" fill="none" stroke="currentColor" stroke-width="2.600"/><path d="M13 27C11 13 24 4 36 9" fill="none" stroke="#ffc22e" stroke-width="4" stroke-linecap="round"/><path d="M30 3.500 37.500 9.500 31 16.500" fill="none" stroke="#ffc22e" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+// The first jumps. slow: how fast time runs while the board is on the mark.
+const LESSONS = {
+  throw: [{ id: 'spin-bs-180' }],
+  flick: [
+    { id: 'back1', slow: 0.1, title: 'Swipe the board', line: 'Follow the arrow. That sends it off the jump.' },
+    { id: 'back2', slow: 0.3, title: 'Now twice round', line: 'The same swipe, faster.' },
+    { id: 'spin-bs-180', slow: 0.4, title: 'Now a spin', line: 'Swipe across the end instead of the middle.' },
+  ],
+};
 
 /** The easiest trick in the book this player has not landed yet. */
 export function nextTrick(tricks, skip = []) {
@@ -25,35 +38,53 @@ export function nextTrick(tricks, skip = []) {
   return left.sort((a, b) => worth(a) - worth(b))[0] || ALL_IDS[Math.floor(Math.random() * ALL_IDS.length)];
 }
 
+const degrees = (id) => { const t = parseId(id); return t.spin + 360 * t.flips; };
+const icon = (name, size) => raw(ICONS[name].replace('<svg', `<svg width="${size}" height="${size}"`));
+
 export function Play(app, opts = {}) { return new Controller(app, opts); }
 
 class Controller {
-  constructor(app, { mode = 'lap', target = null, players = null, level = null, rival = null, lesson = null } = {}) {
-    Object.assign(this, { app, mode, target, level, rival, lesson });
-    this.control = app.control;
-    this.switched = false; this.phase = 'ready'; this.timers = new Set(); this.alive = true;
-    this.run = mode === 'lap' || mode === 'chair' ? new Run(mode, { control: this.control }) : null;
+  constructor(app, { mode = 'lap', target = null, players = null, level = null, rival = null, lesson = null, intro = false, control = app.control } = {}) {
+    Object.assign(this, { app, mode, target, level, rival, lesson, intro, control });
+    this.switched = false; this.phase = 'ready'; this.timers = new Set(); this.alive = true; this.fresh = 0;
+    this.run = mode === 'lap' || mode === 'chair' ? new Run(mode, { control }) : null;
     this.game = mode === 'snow' ? new Snow(players) : null;
     this.free = mode === 'free'; this.skipped = [];
-    if (this.free && !target) { this.target = lesson ? (this.control === 'throw' ? 'spin-bs-180' : 'back1') : nextTrick(app.d.tricks); this.guided = !lesson; }
+    if (lesson) { this.plan = LESSONS[control]; this.at = 0; this.tries = 0; this.target = this.plan[0].id; } else if (this.free && !target) { this.target = nextTrick(app.d.tricks); this.guided = true; }
 
-    this.surface = h('div.hit', { style: { position: 'absolute', inset: '0', touchAction: 'none' }, role: 'application', 'aria-label': this.control === 'throw' ? 'Throw your phone to do a trick' : 'Arrow keys flip the board, A and D spin it. Hold for power, let go to send it, then press space to land.', tabindex: '0', 'data-focus': true });
+    this.surface = h('div.hit', { style: { position: 'absolute', inset: '0', touchAction: 'none' }, role: 'application', 'aria-label': control === 'throw' ? 'Throw your phone to do a trick' : 'Arrow keys flip the board, A and D spin it. Hold for power, let go to send it, then press space to land.', tabindex: '0', 'data-focus': true });
     this.hud = h('div.hud'); this.ask = h('div.ask'); this.layer = h('div');
     this.el = h('div.screen.pass-through.play', this.surface, this.layer, this.ask, this.hud);
     this.#buildHud();
 
-    const on = { touch: () => { this.#showOff(null); app.stage.nudge(-0.5); app.sound.play('grip'); }, drag: (p) => this.#trace(p), weak: () => { this.#trace(null); this.#hint('Swipe harder, right across the board.'); }, launch: (f) => this.#launch(f), land: (j) => this.#land(j), hand: () => this.#hint('That one never left your hand. Let go of it!'), regrip: () => app.turnRound(!app.rig.flip) };
-    if (this.control === 'throw') this.input = new ThrowInput({ rig: app.rig, on }); else this.input = new FlickInput({ rig: app.rig, surface: this.surface, on });
-    this.surface.addEventListener('pointerdown', () => { if (this.phase === 'shown' && performance.now() - this.shownAt > 380) this.#advance(); });
-    this.surface.addEventListener('keydown', (e) => { if (this.phase === 'shown' && (e.key === ' ' || e.key === 'Enter') && performance.now() - this.shownAt > 380) { e.preventDefault(); this.#advance(); } });
+    const on = {
+      touch: () => { this.#showOff(null); app.stage.nudge(-0.5); app.sound.play('grip'); },
+      drag: (points) => this.#drag(points),
+      allow: (f) => this.#allow(f),
+      weak: (f) => { if (!f) this.#hint('Swipe harder, right across the board.'); this.#undrag(); },
+      skip: () => { if (!this.over && performance.now() - this.shownAt > 200) this.#advance(); },
+      launch: (f) => this.#launch(f), land: (j) => this.#land(j),
+      hand: () => this.#hint('That one never left your hand. Let go of it!'), regrip: () => app.turnRound(!app.rig.flip),
+    };
+    this.input = control === 'throw' ? new ThrowInput({ rig: app.rig, on }) : new FlickInput({ rig: app.rig, surface: this.surface, on });
+    // A tap closes the poster: a whole one, begun after the poster was up.
+    this.surface.addEventListener('pointerdown', () => { this.pressed = performance.now(); });
+    const close = () => { if (this.phase === 'shown' && performance.now() - this.shownAt > 380) this.#advance(); };
+    this.surface.addEventListener('click', () => { if (this.pressed > this.shownAt) close(); });
+    this.surface.addEventListener('keydown', (e) => { if (this.phase === 'shown' && (e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); close(); } });
+    this.el.addEventListener('keydown', (e) => { if (e.key === 'Escape' && control === 'flick') { if (this.asking) this.asking(); else this.#leave(); } });
   }
 
   // ---- screen life -------------------------------------------------------
 
-  enter() { this.app.quietAir = false; this.app.keepAwake(true); this.app.rig.setLocked(this.control === 'throw'); if (this.control === 'throw') this.switched = this.app.rig.flip; this.stance = this.#stance(); this.#next(); }
+  enter() {
+    const { app } = this; const thrown = this.control === 'throw'; app.quietAir = false; app.keepAwake(true); app.rig.setLocked(thrown);
+    if (thrown) this.switched = app.rig.flip; this.stance = this.#stance();
+    if (this.intro) this.#welcome(); else this.#next();
+  }
 
   leave() {
-    this.alive = false; this.timers.forEach(clearTimeout); this.input.close();
+    this.alive = false; this.#clear(); this.input.close();
     this.app.rig.setLocked(false); this.app.theme();
   }
 
@@ -64,28 +95,38 @@ class Controller {
   busy() { return this.control === 'throw' && this.input.detector.state !== 'held'; }
 
   /** The phone has been turned round in the player's hand. */
-  turned(on) { if (this.control === 'throw') this.#setSwitch(on); }
+  turned(on) { if (this.control === 'throw') { this.switched = on; this.input.switched = on; if (this.phase === 'ready') this.#ready(); } }
 
   pause() { if (this.phase === 'air' && this.control === 'flick') { this.input.disarm(); this.#ready(); } }
 
   after(ms, f) { const id = setTimeout(() => { this.timers.delete(id); if (this.alive) f(); }, ms); this.timers.add(id); return id; }
+  #clear() { this.timers.forEach(clearTimeout); this.timers.clear(); }
 
-  #quit() { this.app.show(Home); }
+  // A thumb finds the ✕ by accident sooner or later, so a run that has begun asks first.
+  #leave() {
+    const n = this.run?.n || this.game?.log.length; if (this.asking) return; if (!n || this.over) { this.app.show(Home); return; }
+    if (this.phase === 'air') this.pause(); const { input } = this; const was = input.state; if (this.phase === 'ready') input.disarm();
+    const stay = h('button.btn.red', { onclick: () => this.asking() }, 'Keep riding');
+    const box = h('div.hit', { style: { position: 'absolute', inset: '0' } }, h('div.scrim', { onclick: () => this.asking() }), h('div.card.mid', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Leave this run?' }, h('h2', 'Leave this run?'),
+      h('p', this.run ? `${num(this.run.total)} points after ${plural(n, 'jump')}. They will not be kept.` : 'The game is not over. Leaving hands it to nobody.'), h('div.stack', stay, h('button.btn.quiet', { onclick: () => this.app.show(Home) }, 'Leave'))));
+    this.asking = () => { this.asking = null; box.remove(); if (this.phase === 'ready' && was !== 'off') this.#ready(); this.surface.focus({ preventScroll: true }); };
+    this.el.append(box); stay.focus({ preventScroll: true });
+  }
 
   layout() {
-    const { rig, stage } = this.app; const wide = rig.el.dataset.shape === 'wide';
-    this.wide = wide; const top = 62 + rig.inset[0];
-    // A swipe across the nose needs room above the board.
-    if (this.phase === 'ready' || (this.phase === 'air' && this.control === 'throw')) { const foot = this.prompt ? this.prompt.offsetHeight + 34 + rig.inset[2] : 30; const ask = this.ask.childElementCount ? (this.guide && this.stroke.off > 0.3 ? 82 : 52) : 0; stage.setFrame({ x: 0, y: top + ask, w: rig.w, h: Math.max(200, rig.h - top - ask - foot) }); this.spot = stage.deckSpot(); this.input.centre = this.spot; this.#placeGuide(); } else if (this.phase === 'air') stage.setFrame({ x: 0, y: 0, w: rig.w, h: rig.h - 60 });
+    const { rig, stage } = this.app; const [st, , sb] = rig.inset; const f = (y, bottom) => stage.setFrame({ x: 0, y, w: rig.w, h: Math.max(200, rig.h - y - bottom) });
+    if (this.phase === 'ready' || this.phase === 'wait' || (this.phase === 'air' && this.control === 'throw')) {
+      f(this.ask.childElementCount ? st + 40 : 0, this.prompt ? this.prompt.offsetHeight + 28 + sb : 30); // leave the jump in view below the label
+      this.map = stage.deckMap(); this.input.map = this.map; this.guide?.place(this.map, rig);
+    } else if (this.phase === 'air' || this.phase === 'verdict') f(58 + st, 118 + sb);
     else if (this.card) this.#placePoster();
   }
 
   // ---- heads-up display --------------------------------------------------
 
   #buildHud() {
-    const quit = h('button.round.quit', { 'aria-label': this.control === 'throw' ? 'Leave. Press and hold.' : 'Leave', 'data-hush': true }, raw(ICONS.close));
-    quit.classList.add('hit');
-    if (this.control === 'throw') { holdable(quit, 750, () => this.#quit()); quit.addEventListener('click', () => this.#hint('Hold the ✕ to leave.')); } else quit.addEventListener('click', () => this.#quit());
+    const thrown = this.control === 'throw'; const quit = h('button.round.quit.hit', { 'aria-label': thrown ? 'Leave. Press and hold.' : 'Leave', 'data-hush': true }, raw(ICONS.close));
+    if (thrown) { holdable(quit, 750, () => this.app.show(Home)); quit.addEventListener('click', () => this.#hint('Hold the ✕ to leave.')); } else quit.addEventListener('click', () => this.#leave());
     this.mid = h('div.mid'); this.box = h('div.scorebox');
     this.hud.append(quit, this.mid, this.box); this.#paintHud();
   }
@@ -103,75 +144,71 @@ class Controller {
     if (r) this.box.replaceChildren(this.scoreEl = h('b', num(this.shownTotal ?? r.total)), h('small', flow(r.flow))); else if (this.free) this.box.replaceChildren(h('small', `${Object.keys(this.app.d.tricks).filter(inBook).length} of ${ALL_IDS.length} landed`));
   }
 
-  #hint(text) { if (!this.alive) return; if (this.prompt && this.phase === 'ready') { this.prompt.querySelector('span').textContent = text; } else this.app.toast(text, 'board'); }
+  #hint(text) { if (!this.alive) return; if (this.prompt && this.phase === 'ready') this.prompt.querySelector('span').textContent = text; else this.app.toast(text, 'board'); }
 
   // ---- getting ready -----------------------------------------------------
 
-  #stance() { return this.game ? this.game.player.stance || this.app.d.stance : this.app.d.stance; }
+  #stance() { return this.game?.player.stance || this.app.d.stance; }
+  get #rider() { return { stance: this.stance, switched: this.switched }; }
+  get #grabs() { const { d } = this.app; return d.grabs && (this.control === 'throw' || d.stats.landed >= GRABS_AFTER); }
+  get #want() { return this.game?.phase === 'match' ? this.game.target.id : this.free ? this.target : null; }
+  get #step() { return this.lesson ? this.plan[Math.min(this.at, this.plan.length - 1)] : null; }
 
   #next() {
-    if (this.game && this.game.player.dog) return this.#dogTurn();
-    if (this.game && this.handoff && !this.game.players.some((p) => p.dog)) return this.#handOver();
+    if (this.game?.player.dog) return this.#dogTurn();
+    if (this.handoff && !this.game.players.some((p) => p.dog)) return this.#handOver();
     return this.#ready();
   }
 
-  #want() { return this.game?.phase === 'match' ? this.game.target.id : this.free ? this.target : null; }
+  // The board at the top of the run-in, dressed for whoever is up.
+  #setOut(phase) {
+    const { app } = this; const { stage } = app; this.phase = phase; this.card = null; this.prompt = null; this.guide = null; this.naming = null; this.stance = this.#stance();
+    stage.setStance(this.stance); if (this.game) app.wear(this.game.player.board || app.d.board);
+    this.el.classList.remove('on-dog'); this.el.classList.add('deck'); stage.switched = this.switched; stage.deck(); this.#paintHud();
+  }
 
   #ready() {
-    const { app } = this; this.phase = 'ready'; this.card = null; this.stance = this.#stance();
-    app.stage.setStance(this.stance);
-    if (this.game) app.wear(this.game.player.board || app.d.board);
-    this.el.classList.remove('on-sky', 'on-dog'); this.el.classList.add('deck');
-    app.stage.switched = this.switched; app.stage.deck();
-    const want = this.#want(); const o = { stance: this.stance, switched: this.switched };
-    this.ask.replaceChildren(...[this.#askLine(want)].filter(Boolean));
-    const [title, line] = this.#words(want, o);
-    this.prompt = h('div.prompt', h('b', title), h('span', line), raw(this.control === 'throw' ? THROW_AID : FLICK_AID));
-    this.layer.replaceChildren(this.#stanceChip(), this.#zones(), this.prompt);
-    this.#paintHud(); this.layout();
-    this.input.arm({ ...o, grabs: app.d.grabs, aim: want ? parseId(want) : null });
-    if (want) this.#showOff(want, o);
+    const { app } = this; this.#setOut('ready'); const want = this.#want; const o = this.#rider; const thrown = this.control === 'throw';
+    this.#askFor(); const [title, line] = this.#words(want, o);
+    this.prompt = h('div.prompt', h('b', title), h('span', line), raw(thrown ? THROW_AID : strokeIcon(want && strokeFor(want, o))));
+    this.layer.replaceChildren(this.#stanceChip(), this.prompt); this.layout();
+    this.input.arm({ ...o, grabs: this.#grabs, aim: want ? parseId(want) : null, storm: this.run?.storm ?? 1 });
+    if (want) this.#showOff(want);
   }
 
-  // Act the trick out on the deck and draw the swipe for it.
-  #showOff(id, o) {
-    if (!id) { this.app.stage.demo?.(null); this.guide?.remove(); this.guide = null; return; }
-    const t = parseId(id); if (!calm()) this.app.stage.demo(idealPath(t, o), { loop: 0.95 + 0.22 * (t.flips + t.spin / 360) });
-    const s = this.control === 'flick' && strokeFor(id, o); if (!s) return;
-    this.stroke = s; this.layer.insertAdjacentHTML('afterbegin', '<svg class="guide" aria-hidden="true"><path class="lane"/><path class="run" pathLength="100"/><path class="tip"/></svg>'); this.guide = this.layer.firstElementChild; this.layout();
+  // Act the trick out over the jump and draw the swipe for it.
+  #showOff(id) {
+    this.guide?.remove(); this.guide = null; if (!id) { this.app.stage.demo(null); return; }
+    const t = parseId(id); const o = this.#rider; if (!calm()) this.app.stage.demo(idealPath(t, o), { loop: 0.95 + 0.22 * (t.flips + t.spin / 360) });
+    const s = this.control === 'flick' && strokeFor(id, o); if (s) { this.guide = new Guide(this.layer, s); this.guide.place(this.map, this.app.rig); }
   }
 
-  #placeGuide() {
-    if (!this.guide || !this.spot) return; const { rig } = this.app; const { from, to, off, way } = this.stroke; const k = this.input.size; const p = ([x, y]) => [this.spot.x + x * k, this.spot.y - y * k];
-    const [a, b] = [p(from), p(to)]; const [dx, dy] = [b[0] - a[0], b[1] - a[1]]; const L = Math.hypot(dx, dy); const [ux, uy] = [dx / L, dy / L];
-    // Strokes across the end of the board follow the turn a little.
-    const bow = off > 0.3 ? 0.16 * L * (way === 'left' ? 1 : -1) : 0; const m = [(a[0] + b[0]) / 2 - uy * -bow, (a[1] + b[1]) / 2 + ux * -bow * -1]; const d = `M${a.map(Math.round)}Q${m.map(Math.round)} ${b.map(Math.round)}`;
-    const [tx, ty] = [b[0] - m[0], b[1] - m[1]]; const tl = Math.hypot(tx, ty) || 1; const [vx, vy] = [tx / tl, ty / tl]; const w = 17;
-    this.guide.setAttribute('viewBox', `0 0 ${rig.w} ${rig.h}`); this.guide.children[0].setAttribute('d', d); this.guide.children[1].setAttribute('d', d);
-    this.guide.children[2].setAttribute('d', `M${b[0] - vx * w - vy * w} ${b[1] - vy * w + vx * w}L${b[0]} ${b[1]}L${b[0] - vx * w + vy * w} ${b[1] - vy * w - vx * w}`);
-  }
+  #askFor() { this.ask.replaceChildren(...[this.#askLine()].filter(Boolean)); }
 
-  #askLine(want) {
+  #askLine() {
+    const want = this.#want; const r = this.run; const chip = (...kids) => h('div.chip', kids);
+    if (this.lesson && want) return chip(raw(SIGNS[rating(want)]), h('span', `${this.plan.length > 1 ? `${this.at + 1} of ${this.plan.length}: ` : 'First jump: '}${trickName(want)}`));
     if (this.free && want) {
-      const b = h('button.chip.hit', { 'aria-label': `Practising ${trickName(want)}. Tap for another trick.` }, raw(SIGNS[rating(want)]), h('span', trickName(want, false)), raw(ICONS.next.replace('<svg', '<svg width="17" height="17"')));
-      b.addEventListener('click', (e) => { e.stopPropagation(); if (this.phase !== 'ready') return; this.skipped.push(want); this.guided = true; this.target = nextTrick(this.app.d.tricks, this.skipped.slice(-12)); this.#ready(); if (!e.detail) this.ask.querySelector('button')?.focus(); });
-      return this.lesson ? h('div.chip', h('span', 'First jump: '), raw(SIGNS[rating(want)]), h('span', trickName(want))) : b;
+      const b = h('button.chip.hit', { 'aria-label': `Practicing ${trickName(want)}. Tap for another trick.` }, raw(SIGNS[rating(want)]), h('span', trickName(want, false)), icon('next', 17));
+      b.addEventListener('click', (e) => { if (this.phase !== 'ready') return; this.skipped.push(want); this.guided = true; this.target = nextTrick(this.app.d.tricks, this.skipped.slice(-12)); this.#ready(); if (!e.detail) this.ask.querySelector('button')?.focus(); });
+      return b;
     }
-    if (this.game && want) return h('div.chip', raw(SIGNS[rating(want)]), h('span', `Match it: ${trickName(want)}`));
-    const r = this.run;
+    if (this.game && want) return chip(raw(SIGNS[rating(want)]), h('span', `Match it: ${trickName(want)}`));
+    if (this.game?.storm) return chip(icon('flake', 20), h('span', 'Storm: a missed set is a letter too'));
     const them = this.rival?.jumps[r?.n]; const theirs = them && `${this.rival.name || 'They'}: ${them.bail ? 'bailed here' : `${trickName(them.id, them.switched)}, ${num(them.points)}`}`;
-    if (r?.money) return h('div.chip', raw(ICONS.flake.replace('<svg', '<svg width="20" height="20"')), h('span', theirs ? ['Money booter: double points', h('br'), theirs] : 'Last jump: the money booter. Double points.'));
-    if (r?.closed) return h('div.chip', raw(SIGNS[r.closed]), h('span', { green: 'Green trails are closed', blue: 'Green and blue trails are closed', black: 'Only double blacks are open' }[r.closed]));
-    return theirs ? h('div.chip', h('span', theirs)) : null;
+    if (r?.money) return chip(icon('flake', 20), h('span', theirs ? [`Money booter: points ×${MONEY_MULT}`, h('br'), theirs] : `Last jump: the money booter. Points ×${MONEY_MULT}.`));
+    if (r?.closed) return chip(raw(SIGNS[r.closed]), h('span', r.storm < 1 ? ['Double blacks only, in a storm', h('br'), `Every landing has to be tidier: ${Math.round(100 * r.storm)}%`] : { green: 'Green trails are closed', blue: 'Green and blue trails are closed', black: 'Only double blacks are open' }[r.closed]));
+    return theirs ? chip(h('span', theirs)) : null;
   }
 
   #words(want, o) {
-    const thr = this.control === 'throw'; const me = this.game?.player.name === 'You';
-    if (want) return [!this.game ? 'How to do it' : me ? 'Your turn' : `${this.game.player.name}, your turn`, thr ? howTo(want, o) : howToFlick(want, o)];
+    const thrown = this.control === 'throw'; const me = this.game?.player.name === 'You'; const step = this.#step; const n = this.run?.n || 0;
+    if (step?.title) return [step.title, step.line];
+    if (want) return [!this.game ? 'How to do it' : me ? 'Your turn' : `${this.game.player.name}, your turn`, thrown ? howTo(want, o) : howToFlick(want, o)];
     if (this.game) return [me ? 'Set a trick' : `${this.game.player.name}: set a trick`, 'Anything you land, they have to match.'];
-    const n = this.run?.n || 0;
-    if (thr) return ['Throw it', !n ? 'Hold it flat, screen up. Low and spinny beats high.' : n > 1 && this.app.d.grabs && !Object.values(this.app.d.tricks).some((t) => t.grabs?.length) ? 'Catch it with a finger on an edge of the glass and you get a grab.' : 'Whenever you are ready. A new trick each time builds flow.'];
-    return ['Swipe the board', n > 1 ? 'Middle flips it, ends spin it. New tricks build flow.' : 'Through the middle flips it. Across an end spins it.'];
+    if (thrown) return ['Throw it', !n ? 'Hold it flat, screen up. Low and spinny beats high.' : n > 1 && this.app.d.grabs && !Object.values(this.app.d.tricks).some((t) => t.grabs?.length) ? 'Catch it with a finger on an edge of the glass and you get a grab.' : 'Whenever you are ready. A new trick each time builds flow.'];
+    if (n === 2 && this.#grabs && !Object.values(this.app.d.tricks).some((t) => t.grabs?.length)) return ['Try a grab', 'Land with your finger on one of the names round the edge.'];
+    return ['Swipe the board', n > 1 ? 'Middle flips it, ends spin it. New tricks build flow.' : this.app.touch ? 'Through the middle flips it. Across an end spins it.' : 'Through the middle flips it, across an end spins it. Arrow keys, A and D work too.'];
   }
 
   #stanceChip() {
@@ -181,77 +218,73 @@ class Controller {
     return h(`div.stance-chip${this.switched ? '' : '.off'}`, { title: this.switched ? 'Riding tail first' : 'Your stance' }, label);
   }
 
-  #setSwitch(on) { this.switched = on; this.input.switched = on; if (this.phase === 'ready') this.#ready(); }
-
-  // Names of the grab spots, at the edges of the glass.
-  #zones() {
-    if (!this.app.d.grabs || this.phase === 'ready') return h('span');
-    const names = { nose: 'Nose', tail: 'Tail', mute: 'Mute', indy: 'Indy', melon: 'Melon', stale: 'Stale' };
-    const at = ([x, y]) => (x ? { [x < 0 ? 'left' : 'right']: '10px', top: y > 0 ? '34%' : '60%' } : { left: '50%', transform: 'translateX(-50%)', [y > 0 ? 'top' : 'bottom']: y > 0 ? '13%' : 'max(17%, 114px)' }); // clear of the timing bar on short phones
-    return h('div.zones', { 'aria-hidden': 'true' }, Object.entries(grabSpots({ stance: this.stance, switched: this.switched })).map(([id, p]) => h('span', { style: at(p), 'data-grab': id }, names[id])));
-  }
-
-  #trace(points) {
-    if (!points) { this.tr?.remove(); this.tr = null; return; }
-    const { rig } = this.app; const { x: cx, y: cy } = this.input.middle;
+  // The stroke so far, and the trick it would be.
+  #drag(points) {
+    const { rig } = this.app; const now = points[points.length - 1].t; const p = points.filter((q) => now - q.t < 0.22);
     if (!this.tr) { this.layer.insertAdjacentHTML('beforeend', `<svg class="trace" viewBox="0 0 ${rig.w} ${rig.h}" aria-hidden="true"><path fill="none" stroke="#ffc22e" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" opacity=".95"/></svg>`); this.tr = this.layer.lastElementChild; }
-    const now = points[points.length - 1].t; const p = points.filter((q) => now - q.t < 0.22);
-    this.tr.firstElementChild.setAttribute('d', `M${p.map((q) => `${(cx + q.x).toFixed(1)} ${(cy - q.y).toFixed(1)}`).join('L')}`);
+    this.tr.firstElementChild.setAttribute('d', `M${p.map((q) => `${q.px.toFixed(1)} ${q.py.toFixed(1)}`).join('L')}`);
+    const f = this.input.read(points); const id = f && promise(f, this.#rider); if (!id || id === this.naming) return;
+    this.naming = id; this.ask.replaceChildren(h('div.chip.live', raw(SIGNS[rating(id)]), h('span', trickName(id))));
   }
+
+  #undrag() { this.tr?.remove(); this.tr = null; this.naming = null; if (this.phase === 'ready') { this.#askFor(); if (this.#want) this.#showOff(this.#want); } }
+
+  // In a lesson only the right swipe takes off, so a first jump cannot go wrong before it starts.
+  #allow(f) { const fault = this.lesson && swipeFault(f, this.target, this.#rider); if (fault) this.#hint(fault); return !fault; }
 
   #sway(s) { const g = 9.81; const k = this.switched ? -1 : 1; this.app.stage.tilt = [Math.max(-1, Math.min(1, (s.a[0] / g) * 1.6 * k)), Math.max(-1, Math.min(1, (s.a[1] / g) * 1.2 * k))]; }
 
   // ---- in the air --------------------------------------------------------
 
   #launch(f) {
-    const { app } = this; this.timers.forEach(clearTimeout); this.timers.clear();
-    this.phase = 'air'; this.#showOff(null); app.sound.play('launch', f?.power ?? 0.5); app.haptics.play('tap');
+    const { app } = this; this.#clear(); this.phase = 'air'; this.#showOff(null); app.sound.play('launch', f?.power ?? 0.5); app.haptics.play('tap');
     if (!f) { this.after(2600, () => { if (this.phase === 'air') this.#ready(); }); return; } // a real throw: nobody is looking at the screen
-    this.flight = f; this.prompt = null; this.el.classList.remove('deck'); this.el.classList.add('on-sky');
-    app.stage.air(0.24); this.gauge = this.#gauge(f);
-    this.ask.replaceChildren(); this.layer.replaceChildren(this.#zones(), this.gauge.el); this.tr = null;
-    this.layout(); this.half = 0;
-  }
-
-  #gauge(f) {
-    const end = f.T + LATE; const pct = (t) => `${(100 * t) / end}%`; const rate = Math.max(Math.abs(f.flip), Math.abs(f.spin)) || 200; const hot = 20 / rate; const ok = 38 / rate;
-    const lv = levels(f).filter((l) => l.t < f.T); const want = this.#want() ? parseId(this.#want()) : null; const wantDeg = want ? want.spin + 360 * want.flips : null;
-    const bar = h('div.bar', h('div.snow', { style: { width: pct(LATE) } }), lv.map((l) => h('div.win', { style: { left: pct(l.t - ok), width: pct(ok * 2) } })), lv.map((l) => h('div.hot', { style: { left: pct(l.t - hot), width: pct(hot * 2) } })));
-    const needle = h('div.needle'); const name = (l) => (f.spin === 0 && f.flip ? ['', 'Flip', 'Double', 'Triple'][l.flips] : l.deg ? String(l.deg) : 'Land');
-    // Thin the labels out when a fast spin packs them together.
-    const gap = lv.length > 1 ? lv[1].t - lv[0].t : 1; const every = gap / end < 0.13 ? 2 : 1;
-    const ticks = h('ol', lv.map((l, i) => { const show = l.deg === wantDeg || (i % every === every - 1); return h('li', { style: { left: pct(l.t) } }, show ? name(l) : ''); }));
-    const el = h('div.gauge', { 'aria-hidden': 'true' }, bar, needle, ticks);
-    return { el, set: (t) => { needle.style.transform = `translateX(${Math.min(1, t / end) * bar.clientWidth}px)`; [...ticks.children].forEach((li, i) => li.classList.toggle('gone', t > lv[i].t + ok)); } };
+    const want = this.#want; this.flight = f; this.prompt = null; this.tr = null; this.half = 0; this.el.classList.remove('deck'); app.stage.air(0.24);
+    this.gauge = new Gauge(f, { storm: this.input.storm, aim: want ? degrees(want) : null, only: !!this.lesson });
+    this.ask.replaceChildren(); this.layer.replaceChildren(this.#grabs ? grabLabels(app.rig, this.#rider) : '', this.gauge.el); this.layout();
   }
 
   frame() {
     if (this.phase !== 'air' || this.control !== 'flick') return;
-    const f = this.flight; const t = Math.min(this.input.aloft, f.T + LATE);
-    this.app.stage.setAir(flightAt(f, Math.min(t, f.T)), Math.max(0, heightAt(f, Math.min(t, f.T)))); this.gauge.set(t);
+    const f = this.flight; const t = Math.min(this.input.aloft, f.T + LATE); const u = Math.min(t, f.T);
+    this.app.stage.setAir(flightAt(f, u), Math.max(0, heightAt(f, u)), this.gauge.near(t)); this.gauge.set(t);
     const half = Math.floor((Math.abs(f.flip || f.spin) * t) / 180); if (half > this.half) { this.half = half; this.app.sound.play('spin', f.power); }
-    this.input.tick();
+    if (this.lesson) this.#help(t); this.input.tick();
+  }
+
+  // Time slows down on the mark, so there is a moment to see what the tap is for.
+  #help(t) {
+    const [m] = this.gauge.marks; if (!m) return; const to = m.t - t; const on = Math.abs(to) < m.fine * 0.95;
+    this.input.slow(on ? this.#step.slow : to > 0 && to < 0.3 ? 0.55 : 1); this.gauge.say(on ? 'Tap now' : to > 0 ? 'Tap when it comes round level' : '', on ? 'now' : '');
+  }
+
+  #land(jump) {
+    const { app } = this; this.jump = jump; this.#clear();
+    if (this.control === 'throw') {
+      // Nothing counts as a new throw until this one is scored: a dropped phone bounces more than once.
+      this.input.disarm(); app.haptics.play('tap');
+      // The phone itself has turned round: keep the poster the right way up for the player.
+      this.switched = jump.res.endsSwitched; app.turnRound(this.switched); this.#replay(jump); return;
+    }
+    this.phase = 'verdict'; const what = jump.bail ? 'bail' : jump.landing;
+    this.gauge.stop(jump.dropped ? this.flight.T + LATE : jump.t, what, (BAILS[jump.bail] || LANDINGS[jump.landing]).name, timing(jump));
+    app.stage.touchdown(what); app.sound.play(what); app.haptics.play(what);
+    this.after(HOLD * 1000, () => this.#replay(jump));
   }
 
   // ---- the poster --------------------------------------------------------
 
-  #land(jump) {
-    const { app } = this; this.phase = 'poster'; this.jump = jump; this.timers.forEach(clearTimeout); this.timers.clear();
-    app.haptics.play('tap');
-    // Nothing counts as a new throw until this one is scored: a dropped phone bounces more than once.
-    if (this.control === 'throw') this.input.disarm();
-    // The phone itself has turned round: keep the poster the right way up for the player.
-    if (this.control === 'throw') { this.switched = jump.res.endsSwitched; app.turnRound(this.switched); }
+  #replay(jump) {
     this.#showPoster(this.#lines(this.input.settle(jump)), jump.path, { bail: !!jump.bail, switched: jump.opts.switched });
-    this.after(REPLAY * 1000, () => { const done = this.input.settle(jump); this.#reveal({ id: jump.res.id, landing: done.landing, bail: done.bail || null, grab: done.grab, switched: jump.opts.switched, res: jump.res }); });
+    this.after(REPLAY[this.control] * 1000, () => { const done = this.input.settle(jump); this.#reveal({ id: jump.res.id, landing: done.landing, bail: done.bail || null, grab: done.grab, switched: jump.opts.switched, res: jump.res }); });
   }
 
   #showPoster(lines, path, o) {
-    const { app } = this; this.prompt = null; this.tr = null;
-    this.el.classList.remove('deck'); this.el.classList.add('on-sky'); this.ask.replaceChildren();
+    const { app } = this; const time = REPLAY[this.control]; this.phase = 'poster'; this.prompt = null; this.tr = null; this.guide = null;
+    this.el.classList.remove('deck'); this.ask.replaceChildren();
     this.card = { el: h('div.poster'), lines, extra: null }; this.layer.replaceChildren(this.card.el, calm() ? '' : h('div.flash'));
-    this.#setCard(lines); app.stage.poster(path, { ...o, duration: calm() ? 0.01 : REPLAY });
-    const n = app.stage.ghosts.length; for (let i = 0; i <= n && !calm(); i++) this.after((i / (n + 1)) * REPLAY * 1000, () => app.sound.play('shutter'));
+    this.#setCard(lines); app.stage.poster(path, { ...o, duration: calm() ? 0.01 : time });
+    const n = app.stage.ghosts.length; for (let i = 0; i <= n && !calm(); i++) this.after((i / (n + 1)) * time * 1000, () => app.sound.play('shutter'));
   }
 
   #lines(j) {
@@ -268,97 +301,127 @@ class Controller {
     const width = wide ? Math.min(640, rig.w * 0.5) : Math.min(rig.w - 36, 560); const k = wide ? Math.min(1.15, Math.max(0.62, rig.h / 860)) : (short ? 0.80 : 1) * Math.min(1.25, Math.max(0.85, width / 354));
     const L = lockup(c.lines.map((l) => ({ ...l, cap: l.cap * k })), width);
     c.el.replaceChildren(...[L.el, c.extra].filter(Boolean));
-    const below = wide ? 104 : !short ? 158 : this.game?.players.some((p) => p.dog) ? 148 : 112; const top = Math.round(rig.h - rig.inset[2] - below - L.height);
+    // Room for the score, the dog if he has something to say, and the line at the foot.
+    const dog = this.game?.players.some((p) => p.dog); const said = c.extra?.querySelector('.dogsays') ? c.extra.offsetHeight + 62 : 0; const below = wide ? 104 : Math.max(said, short ? (dog ? 160 : 118) : dog ? 174 : 158); const top = Math.round(rig.h - rig.inset[2] - below - L.height);
     Object.assign(c.el.style, { left: '0', right: '0', width: 'auto', top: `${top}px`, padding: `0 ${(rig.w - width) / 2}px` });
-    c.width = width; stage.setFrame({ x: 0, y: (wide ? 14 : 52) + rig.inset[0], w: rig.w, h: top - (wide ? 14 : 52) - rig.inset[0] + 5 });
+    c.width = width; const roof = (wide ? 14 : short ? 58 : 84) + rig.inset[0]; stage.setFrame({ x: 0, y: roof, w: rig.w, h: top - roof + 5 }); this.#placeStamps();
   }
 
   /** The type lands, the score is counted, and the mode decides what is next. */
   #reveal(j) {
     const { app } = this; const c = this.card; const lines = this.#lines(j); if (lines.map((l) => l.text).join('|') !== c.key) this.#setCard(lines);
-    app.sound.play('slam'); app.sound.play(j.bail ? 'bail' : j.landing); app.haptics.play(j.bail ? 'bail' : j.landing);
+    const isDog = !!this.game?.player.dog; const flicked = this.control === 'flick' && !isDog; const what = j.bail ? 'bail' : j.landing;
+    app.sound.play('slam'); if (!flicked) { app.sound.play(what); app.haptics.play(what); } // a flicked landing was heard at the tap
     c.el.classList.add('go');
-    const t = parseId(j.id) || {}; const isDog = this.game?.player.dog;
-    const log = isDog ? {} : app.store.log(j, { rotation: (t.spin || 0) + 360 * (t.flips || 0), flips: t.flips || 0 });
-    if (this.control === 'flick' && !isDog) this.switched = j.bail ? false : j.res.endsSwitched;
-    const out = this.run ? this.#scoreRun(j, log) : this.game ? this.#scoreSnow(j) : this.#scoreFree(j, log);
-    c.extra = h('div.after', out.nodes); c.el.append(c.extra);
-    if (out.stamp) this.#stamp(...out.stamp);
-    if (log.fresh && inBook(j.id)) { app.sound.play('new'); app.store.earn(25); app.store.save(); if (out.stamp?.[0] !== 'New trick') this.#stamp('New trick', 'gold', 1); }
-    if (!isDog) app.event({ type: 'jump', jump: { ...j, shut: out.shut }, fresh: log.fresh && inBook(j.id), flowNext: this.run?.flow });
-    this.phase = 'shown'; this.shownAt = performance.now(); this.over = out.over;
-    if (!out.over && this.control === 'throw' && !(this.game && (this.game.player.dog || this.handoff))) { const want = this.#want(); this.input.arm({ stance: this.#stance(), switched: this.switched, grabs: app.d.grabs, aim: want && parseId(want) }); } else this.input.disarm();
-    if (this.control === 'flick') this.after(900, () => { if (this.phase === 'shown') this.layer.append(h('div.hintline', out.over ? 'Tap for the results' : 'Tap to ride on')); });
-    this.after(out.hold || (this.control === 'flick' ? 5200 : 3600), () => { if (this.phase === 'shown') this.#advance(); });
+    const t = parseId(j.id) || {}; const log = isDog ? {} : app.store.log(j, { rotation: (t.spin || 0) + 360 * (t.flips || 0), flips: t.flips || 0 }); const isNew = !!log.fresh && inBook(j.id);
+    if (flicked) this.switched = j.bail ? false : j.res.endsSwitched;
+    const out = this.run ? this.#scoreRun(j) : this.game ? this.#scoreSnow(j) : this.#scoreFree(j, isNew); this.over = out.over;
+    c.extra = h('div.after', out.nodes); c.el.append(c.extra); if (out.says) this.#dogSays(...out.says);
+    if (out.stamp) this.#stamp(...out.stamp, flicked && !out.shut ? timing(this.jump) : '');
+    if (isNew) { this.fresh++; app.store.earn(NEW_TRICK); app.store.save(); app.sound.play('new'); this.after(420, () => app.sound.play('flakes')); this.#stamp('New trick', 'gold', [icon('flake', 15), `+${NEW_TRICK} flakes`], 1); }
+    if (!isDog) app.event({ type: 'jump', jump: { ...j, shut: out.shut }, fresh: isNew, flowNext: this.run?.flow });
+    if (this.free) this.#paintHud();
+    // Riding backwards needs a word the first time.
+    let hold = out.hold || (flicked ? 5200 : 3600); if (!this.game && !j.bail && this.switched && !app.d.seen.switch) { app.d.seen.switch = true; app.store.save(); hold = 6500; this.#dogSays(flicked ? 'You landed tail first. That is riding switch, and it pays 20% more.' : 'I turned the picture round, because you are riding switch now. It pays 20% more.', 'stoked'); }
+    this.phase = 'shown'; this.shownAt = performance.now(); if (!j.bail) this.layer.append(this.#shareButton({ ...j, points: out.points ?? basePoints(j.id) }));
+    if (!out.over && this.control === 'throw' && !(this.game && (this.game.player.dog || this.handoff))) { const want = this.#want; this.input.arm({ stance: this.#stance(), switched: this.switched, grabs: this.#grabs, aim: want && parseId(want), storm: this.run?.storm ?? 1 }); } else if (flicked && !out.over) this.input.rest(); else this.input.disarm();
+    if (this.control === 'flick') this.after(700, () => { if (this.phase === 'shown') this.layer.append(h('div.hintline', out.over ? (this.lesson ? 'Tap to go on' : 'Tap for the results') : this.lesson ? (out.again ? 'Tap to try that again' : 'Tap for the next one') : 'Tap or swipe to ride on')); });
+    if (!this.lesson || this.control === 'throw') this.auto = this.after(hold, () => this.#advance());
   }
 
-  #advance() { this.timers.forEach(clearTimeout); this.timers.clear(); if (this.over) return this.#finish(); return this.#next(); }
+  #advance() { if (this.phase !== 'shown') return; if (this.asking) { this.auto = this.after(1500, () => this.#advance()); return; } this.#clear(); if (this.over) this.#finish(); else this.#next(); }
 
-  #stamp(text, tone = '', i = 0) {
-    const s = h(`div.stamp.go${tone ? `.${tone}` : ''}`, { style: { '--r': `${i ? 5 : -7}deg` } }, text); const { rig } = this.app;
-    const wide = rig.el.dataset.shape === 'wide'; Object.assign(s.style, { [i ? 'right' : 'left']: wide ? `calc(50% - ${this.card.width / 2 + 34}px)` : '15px', top: i ? '-98px' : wide ? '-44px' : '-52px' });
-    this.card.el.append(s); this.app.sound.play('stamp');
+  #shareButton(jump) {
+    const path = { path: this.jump?.path, switched: jump.switched };
+    return h('button.round.share.hit', { 'aria-label': 'Share this poster', onclick: () => { clearTimeout(this.auto); this.timers.delete(this.auto); sharePoster(this.app, { jump, path: this.game?.player.dog ? null : path }); } }, raw(ICONS.share));
   }
+
+  /** small: a second line, like the date on a rubber stamp. */
+  #stamp(text, tone = '', small = '', right = 0) {
+    const s = h(`div.stamp.go${tone ? `.${tone}` : ''}`, { style: { '--r': `${right ? 5 : -7}deg` } }, text, small && h('small', small));
+    this.card.stamps = [...(this.card.stamps || []), { s, right }]; this.layer.append(s); this.#placeStamps(); this.app.sound.play('stamp');
+  }
+
+  // Off the type and off the boards: over the jump at the left, and in the far corner of the sky.
+  #placeStamps() {
+    const { rig } = this.app; const wide = rig.el.dataset.shape === 'wide'; const top = parseFloat(this.card.el.style.top); const edge = wide ? (rig.w - this.card.width) / 2 - 34 : 15;
+    for (const { s, right } of this.card.stamps || []) Object.assign(s.style, { [right ? 'right' : 'left']: `${edge}px`, top: `${right ? (wide ? top - 98 : rig.inset[0] + 66) : top - s.offsetHeight - (wide ? -14 : 10)}px` });
+  }
+
+  // His room is kept from the start, so the poster stays put when he speaks up.
+  #dogSays(text, mood = 'still', wait = 0) { const el = h('div.dogsays', raw(dogHeadSVG({ mood })), h('div.bubble.left', text)); if (wait) { el.classList.add('wait'); this.after(wait, () => el.classList.remove('wait')); } this.card.extra.append(el); this.#placePoster(); }
 
   // ---- rules of each mode ------------------------------------------------
 
-  #scoreFree(j, log) {
-    const want = this.target; const o = { stance: this.stance, switched: j.switched }; const hit = !j.bail && j.id === want; let note;
-    if (j.bail) note = `${BAILS[j.bail].tip} ${j.res.id !== want && want ? coach(j.res, want, o) : ''}`; else if (want) note = hit && !log.fresh ? coach(j.res, want, o) : hit ? 'That is the one.' : coach(j.res, want, o);
-    if (hit && this.guided && !this.lesson) this.target = nextTrick(this.app.d.tricks, this.skipped.slice(-12));
-    if (this.lesson && !j.bail && !hit) note = `That was a ${trickName(j.id, j.switched)}. Not the plan, but it counts.`;
-    return { nodes: [h('p.note', note)], stamp: hit ? [log.fresh ? 'New trick' : LANDINGS[j.landing].name, log.fresh ? 'gold' : ''] : j.bail ? null : [LANDINGS[j.landing].name, 'ink'], over: !!this.lesson && !j.bail };
+  #tip(j) { return `${this.control === 'flick' && !this.jump.dropped ? `${timing(this.jump)}. ` : ''}${BAILS[j.bail].tip}`; }
+
+  #scoreFree(j, isNew) {
+    const want = this.target; const o = { stance: this.stance, switched: j.switched }; const hit = !j.bail && j.id === want; const flicked = this.control === 'flick'; let over = false; let again = false; let note;
+    if (flicked) note = `${j.bail ? `${this.#tip(j)} ` : ''}${coachFlick(this.jump, want, o)}`;
+    else note = j.bail ? `${BAILS[j.bail].tip} ${j.id !== want ? coach(j.res, want, o) : ''}` : hit && isNew ? 'That is the one.' : coach(j.res, want, o);
+    if (this.lesson) {
+      this.tries++; if (!flicked && !j.bail && !hit) note = `That was a ${trickName(j.id, j.switched)}. Not the plan, but it counts.`;
+      // Nobody gets stuck in a lesson: after three goes, any landing will do.
+      if (hit || (!j.bail && (!flicked || this.tries >= 3))) { this.at++; this.tries = 0; } else again = true; over = this.at >= this.plan.length; if (!over) this.target = this.plan[this.at].id;
+    } else if (hit && this.guided) this.target = nextTrick(this.app.d.tricks, this.skipped.slice(-12));
+    return { nodes: [h('p.note', note)], stamp: j.bail ? null : [LANDINGS[j.landing].name, j.landing === 'stomped' ? '' : 'ink'], over, again };
   }
 
   #scoreRun(j) {
-    const { app, run } = this; const was = run.total; const top = run.best?.points || 0; const o = run.add(j);
+    const { app, run } = this; const was = run.total; const top = run.best?.points || 0; const o = run.add(j); const chair = this.mode === 'chair'; const sign = raw(SIGNS[rating(j.id)]); const bails = run.over ? 'The lift is closed.' : `${plural(run.lives, 'bail')} left.`;
     if (o.points > top) this.bestPath = { path: this.jump.path, switched: o.switched }; this.shownTotal = was; this.#paintHud(); this.shownTotal = null;
     countUp(this.scoreEl, was, o.total, 650, (k) => app.sound.play('count', k));
-    if (o.landing === 'stomped') this.after(120, () => app.sound.play(o.points >= 2000 ? 'cowbells' : 'cowbell'));
-    const pts = h('div.pts', '0'); countUp(pts, 0, o.points, 480);
-    let nodes;
-    if (o.shut) nodes = [h('p.note', `That trail is closed. Only ${{ blue: 'blue squares or harder', black: 'black diamonds or harder', double: 'double blacks' }[{ green: 'blue', blue: 'black', black: 'double' }[run.closed]] || 'harder tricks'} count now.`)];
-    else if (j.bail) nodes = [h('p.note', `${BAILS[j.bail].tip} ${this.mode === 'chair' ? (run.over ? 'The lift is closed.' : `${run.lives === 1 ? 'One bail' : `${run.lives} bails`} left.`) : 'Your flow is gone.'}`)];
-    else nodes = [h('div.tally', pts, h('ul', { 'aria-label': 'Multipliers' }, h('li', 'Base ', h('b', num(basePoints(j.id)))), o.parts.map((p) => h('li', `${p.label} `, h('b', `×${p.mult}`)))))];
+    if (o.landing === 'stomped' && !o.shut) this.after(120, () => app.sound.play(o.points >= 2000 ? 'cowbells' : 'cowbell'));
+    const pts = h('div.pts', '0'); countUp(pts, 0, o.points, 480); let nodes;
+    if (o.shut) nodes = [h('p.note.signed', sign, h('span', `${{ green: 'Green', blue: 'Blue', black: 'Black' }[rating(j.id)]} trail, closed. That cost a bail: ${run.over ? 'the lift is closed.' : `${run.lives} left.`}`))];
+    else if (j.bail) nodes = [h('p.note', `${this.#tip(j)} ${chair ? bails : 'Your flow is gone.'}`)];
+    else nodes = [h('div.tally', pts, h('ul', { 'aria-label': 'Multipliers' }, h('li', sign, 'Base ', h('b', num(basePoints(j.id)))), o.parts.map((p) => h('li', `${p.label} `, h('b', `×${p.mult}`)))))];
     if (o.justClosed) this.after(1500, () => { app.sound.play('close'); app.toast({ green: 'Storm is coming in. Green trails are closed.', blue: 'Blue trails are closed.', black: 'Black trails are closed. Double blacks only.' }[o.justClosed], 'flake'); });
-    return { nodes, stamp: o.shut ? ['Trail closed', 'ink'] : j.bail ? null : [LANDINGS[j.landing].name, j.landing === 'stomped' ? '' : 'ink'], over: o.over, shut: o.shut, hold: o.over ? 3000 : 0 };
+    return { nodes, points: o.points, stamp: o.shut ? ['Trail closed', 'ink'] : j.bail ? null : [LANDINGS[j.landing].name, j.landing === 'stomped' ? '' : 'ink'], over: o.over, shut: o.shut, hold: o.over ? 4200 : 0 };
   }
 
   #scoreSnow(j) {
-    const g = this.game; const me = g.turn; const isDog = g.player.dog; const o = g.play(j); const name = g.players[me].name; const other = g.players[1 - me].name; const dogI = g.players.findIndex((p) => p.dog);
-    const T = trickName(j.id);
-    const text = { set: `${other} ${other === 'You' ? 'have' : 'has'} to match it.`, 'missed-set': `No trick set. ${other === 'You' ? 'Your' : `${other}'s`} turn to set.`, 'too-easy': 'A straight air does not count here.', used: `${T} has been done. Pick a new one next time.`, matched: `Matched. ${g.players[g.setter].name === 'You' ? 'You set' : `${g.players[g.setter].name} sets`} the next one.`, letter: `${name} ${name === 'You' ? 'take' : 'takes'} ${o.letter === 'W' ? 'a' : 'an'} ${o.letter}.` }[o.kind];
-    if (o.kind === 'letter') { this.app.sound.play('letter'); } else if (o.kind === 'matched' || o.kind === 'set') this.after(150, () => this.app.sound.play('cowbell'));
+    const g = this.game; const me = g.turn; const isDog = g.player.dog; const o = g.play(j); const [p, q] = [g.players[me], g.players[1 - me]]; const dogI = g.players.findIndex((x) => x.dog);
+    const Who = (x) => (x.dog ? 'The dog' : x.name); const T = trickName(j.id); const S = g.players[g.setter];
+    const takes = o.letter && `${Who(p)} ${p.name === 'You' ? 'take' : 'takes'} ${o.letter === 'W' ? 'a' : 'an'} ${o.letter}.`;
+    const text = { set: `${Who(q)} ${q.name === 'You' ? 'have' : 'has'} to match it.`, 'missed-set': `No trick set. ${q.name === 'You' ? 'Your' : `${Who(q)}’s`} turn to set.`, 'too-easy': 'A straight air does not count here.', used: `${T} has been done. Pick a new one next time.`, matched: `Matched. ${Who(S)} ${S.name === 'You' ? 'set' : 'sets'} the next one.`, letter: takes }[o.kind];
+    if (o.stormy && !o.over) this.after(1500, () => { this.app.sound.play('close'); this.app.toast('Storm is coming in. A missed set costs a letter now.', 'flake'); });
+    if (o.letter) { this.app.sound.play('letter'); } else if (o.kind === 'matched' || o.kind === 'set') this.after(150, () => this.app.sound.play('cowbell'));
     this.#paintHud(); this.handoff = g.turn !== me; if (g.turn !== me && this.control === 'flick') this.switched = false;
-    const nodes = [h('p.note', text)];
-    if (dogI >= 0) { this.after(650, () => this.card?.extra.append(h('div', { style: { display: 'flex', gap: '12px', alignItems: 'center', marginTop: '10px' } }, raw(dogHeadSVG({ mood: o.kind === 'letter' ? (me === dogI ? 'wince' : 'stoked') : o.kind === 'missed-set' && me === dogI ? 'wince' : 'still' }).replace('<svg', '<svg width="58"')), h('div.bubble.left', { style: { position: 'relative', fontSize: '15.5px' } }, dogLine(o, dogI))))); }
-    return { nodes, stamp: o.kind === 'letter' ? [o.letter] : o.kind === 'matched' ? ['Matched', 'ink'] : o.kind === 'set' ? ['Set', 'ink'] : null, over: o.over, hold: isDog ? 3600 : 0 };
+    const says = dogI >= 0 && [dogLine(o, dogI), o.letter ? (me === dogI ? 'wince' : 'stoked') : o.kind === 'missed-set' && me === dogI ? 'wince' : 'still', 650];
+    return { nodes: [h('p.note', o.letter && o.kind !== 'letter' ? `${text} ${takes}` : text)], says, stamp: o.letter ? [o.letter] : o.kind === 'matched' ? ['Matched', 'ink'] : o.kind === 'set' ? ['Set', 'ink'] : null, over: o.over, hold: isDog ? 3600 : 0 };
   }
 
-  #handOver() {
-    const g = this.game; this.phase = 'wait'; this.handoff = false; this.input.disarm(); this.el.classList.remove('on-sky'); this.el.classList.add('deck'); this.stance = this.#stance(); this.app.stage.setStance(this.stance); this.app.wear(g.player.board || this.app.d.board); this.app.stage.switched = this.switched; this.app.stage.deck(); this.card = null; this.prompt = null; this.ask.replaceChildren(); this.#paintHud();
-    const go = h('button.btn.red.hit', { onclick: () => this.#ready() }, `I am ${g.player.name}`);
-    this.layer.replaceChildren(h('div.card.mid.hit', h('h2', `Pass it to ${g.player.name}`), h('p', g.phase === 'match' ? `Match the ${trickName(g.target.id)} or take a letter.` : 'Set any trick you like.'), h('div.stack', go))); go.focus({ preventScroll: true });
+  // A card over the waiting board, before anybody jumps.
+  #waitFor(title, text, ...buttons) {
+    this.#setOut('wait'); this.handoff = false; this.input.disarm(); this.ask.replaceChildren(); this.layer.replaceChildren(h('div.card.mid.hit', h('h2', title), h('p', text), h('div.stack', buttons))); this.layout(); buttons[0].focus({ preventScroll: true });
   }
+
+  #welcome() { this.#waitFor('Your first Park Lap', 'Eight jumps, any trick you like. Doing the same one again pays less each time. A new one builds your flow, and flow multiplies everything.', h('button.btn.red', { onclick: () => this.#ready() }, 'Ride it'), h('button.btn.quiet', { onclick: () => this.app.show(Home, { hello: true }) }, 'Look around first')); }
+
+  #handOver() { const g = this.game; this.#waitFor(`Pass it to ${g.player.name}`, g.phase === 'match' ? `Match the ${trickName(g.target.id)} or take a letter.` : 'Set any trick you like.', h('button.btn.red', { onclick: () => this.#ready() }, `I am ${g.player.name}`)); }
 
   #dogTurn() {
     const { app } = this; const g = this.game; this.phase = 'dog'; this.input.disarm(); this.handoff = false; if (this.control === 'flick') this.switched = false; app.stage.switched = false; this.#paintHud();
-    const j = dogThrow(g, this.level); const t = parseId(j.id); const o = { stance: 'regular' };
-    let path = idealPath(t, { ...o, steps: 140 }); if (j.bail) path = path.slice(0, Math.round(path.length * (j.bail === 'scorpion' && t.flips ? 0.60 : 0.86)));
+    const j = dogThrow(g, this.level, { form: app.d.stats.dogForm[this.level] }); const t = parseId(j.id);
+    let path = idealPath(t, { stance: 'regular', steps: 140 }); if (j.bail) path = path.slice(0, Math.round(path.length * (j.bail === 'scorpion' && t.flips ? 0.60 : 0.86)));
     path = withRates(path, 0.9); app.stage.setStance('regular'); app.wear('bernard'); this.el.classList.add('on-dog');
-    const jump = { ...j, bail: j.bail || null, grab: null, switched: false, res: { id: j.id, endsSwitched: false }, opts: { switched: false } };
-    this.#showPoster(this.#lines(jump), path, { bail: !!j.bail, switched: false }); this.after(REPLAY * 1000, () => this.#reveal(jump));
+    const jump = { ...j, bail: j.bail || null, grab: null, switched: false, res: { id: j.id, endsSwitched: false }, opts: { switched: false } }; this.jump = { ...jump, path };
+    this.#showPoster(this.#lines(jump), path, { bail: !!j.bail, switched: false }); this.after(REPLAY[this.control] * 1000, () => this.#reveal(jump));
   }
 
   // ---- the end -----------------------------------------------------------
 
   #finish() {
-    const { app } = this;
+    const { app } = this; const { stats } = app.d;
     if (this.lesson) return this.lesson.next();
-    if (this.game) { const g = this.game; const w = g.players[g.winner]; const dog = g.players.some((p) => p.dog); const beat = dog && !w.dog; if (beat) app.d.stats.dogWins[this.level]++; app.d.stats.runs++; app.event({ type: 'snow', beatDog: beat }); return app.show(SnowResult, { game: g, level: this.level, again: () => app.play({ mode: 'snow', players: g.players.map(({ letters, ...p }) => p).reverse(), level: this.level }) }); }
-    const r = this.run; const best = app.store.best(this.control, this.mode, r.total); app.d.stats.runs++; app.store.earn(r.flakes);
+    if (this.game) {
+      const g = this.game; const dog = g.players.some((p) => p.dog); const beat = dog && !g.players[g.winner].dog; if (beat) stats.dogWins[this.level]++; if (dog) stats.dogForm[this.level] = formAfter(this.level, stats.dogForm[this.level], beat); stats.runs++; app.event({ type: 'snow', beatDog: beat });
+      return app.show(SnowResult, { game: g, level: this.level, again: () => app.play({ mode: 'snow', players: g.players.map(({ letters, ...p }) => p).reverse(), level: this.level }) });
+    }
+    const r = this.run; const best = app.store.best(this.control, this.mode, r.total); stats.runs++; app.store.earn(r.flakes);
     const b = r.best; if (b && (!app.d.topTrick || b.points > app.d.topTrick.points)) app.d.topTrick = { id: b.id, points: b.points, grab: b.grab, switched: b.switched };
     app.event({ type: 'run', mode: this.mode, total: r.total, jumps: r.n });
-    return app.show(Results, { run: r, best, mode: this.mode, control: this.control, rival: this.rival, path: this.bestPath });
+    return app.show(Results, { run: r, best, mode: this.mode, control: this.control, rival: this.rival, path: this.bestPath, fresh: this.fresh });
   }
 }

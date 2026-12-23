@@ -1,57 +1,67 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FlickInput, flightAt, heightAt, howToFlick, levels, makeFlight, pathOf, readSwipe, strokeFor } from '../src/input/flick.js';
+import { FlickInput, LATE, coachFlick, flightAt, grabPoints, heightAt, howToFlick, judge, levels, makeFlight, markName, pathOf, readSwipe, strokeFor, swipeFault, timing, tolerance, windowsAt } from '../src/input/flick.js';
 import { ThrowInput } from '../src/input/throw.js';
-import { classify, gradeLanding, grabFrom, grabSpots, parseId, trickName, ALL_IDS } from '../src/core/tricks.js';
+import { classify, gradeLanding, grabFrom, grabSpots, parseId, rating, trickName, ALL_IDS } from '../src/core/tricks.js';
 import { Store } from '../src/platform/store.js';
 import { Pace } from '../src/platform/pace.js';
 import { simulateThrow } from '../src/core/sim.js';
 
-const stroke = (x0, y0, x1, y1, ms = 120) => Array.from({ length: 9 }, (_, i) => ({ x: x0 + ((x1 - x0) * i) / 8, y: y0 + ((y1 - y0) * i) / 8, t: (ms / 1000) * (i / 8) }));
+// A board 400 px long, seen from straight above in the middle of a 390 x 844
+// screen. Spots on it are measured in half lengths from its middle.
+const board = { size: 390, at: (x, y) => ({ x: 195 + x * 200, y: 422 - y * 200 }), under: (px, py) => ({ x: (px - 195) / 200, y: (422 - py) / 200 }) };
+const stroke = (x0, y0, x1, y1, ms = 120) => Array.from({ length: 9 }, (_, i) => { const p = board.at(x0 + ((x1 - x0) * i) / 8, y0 + ((y1 - y0) * i) / 8); return { px: p.x, py: p.y, t: (ms / 1000) * (i / 8) }; });
+const swipe = (...a) => readSwipe(stroke(...a), board);
 const land = (f, i = 0, opts) => classify(pathOf(f, levels(f)[i].t), opts);
-const S = 390;
+const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
 test('swiping through the middle flips it the way you pushed', () => {
-  assert.equal(land(readSwipe(stroke(0, -90, 0, 90), S)).id, 'tame1', 'push up: over the nose');
-  assert.equal(land(readSwipe(stroke(0, 90, 0, -90), S)).id, 'wild1', 'pull down: over the tail');
-  assert.equal(land(readSwipe(stroke(-90, 0, 90, 0), S)).id, 'front1', 'push right: over the toe edge');
-  assert.equal(land(readSwipe(stroke(90, 0, -90, 0), S)).id, 'back1', 'push left: over the heel edge');
+  assert.equal(land(swipe(0, -0.45, 0, 0.45)).id, 'tame1', 'push up: over the nose');
+  assert.equal(land(swipe(0, 0.45, 0, -0.45)).id, 'wild1', 'pull down: over the tail');
+  assert.equal(land(swipe(-0.45, 0, 0.45, 0)).id, 'front1', 'push right: over the toe edge');
+  assert.equal(land(swipe(0.45, 0, -0.45, 0)).id, 'back1', 'push left: over the heel edge');
 });
 
 test('swiping across the nose or tail spins it', () => {
-  const f = readSwipe(stroke(70, 260, -70, 260), S);
+  const f = swipe(0.35, 1, -0.35, 1);
   assert.equal(f.flip, 0); assert.ok(f.spin > 0);
   assert.equal(land(f).id, 'spin-fs-180'); assert.equal(land(f, 1).id, 'spin-fs-360');
-  assert.equal(land(readSwipe(stroke(70, -260, -70, -260), S)).dir, 'bs');
+  assert.equal(land(swipe(0.35, -1, -0.35, -1)).dir, 'bs');
+});
+
+test('over a foot it flips and turns, and near a foot it tips as it spins', () => {
+  for (const [y, id] of [[0.39, 'back1-fs-180'], [-0.39, 'back1-bs-180']]) assert.equal(land(swipe(0.4, y, -0.4, y, 200)).id, id);
+  assert.equal(land(swipe(0.4, 0.39, -0.4, 0.39, 100)).id, 'back1-fs-360', 'harder brings it all the way round');
+  assert.equal(land(swipe(0.4, 0.65, -0.4, 0.65), 1).id, 'cork-fs-360');
 });
 
 test('goofy riders get mirrored names for the same swipe', () => {
-  assert.equal(land(readSwipe(stroke(-90, 0, 90, 0), S), 0, { stance: 'goofy' }).id, 'back1');
+  assert.equal(land(swipe(-0.45, 0, 0.45, 0), 0, { stance: 'goofy' }).id, 'back1');
 });
 
 test('harder swipes turn faster, and tiny ones do nothing', () => {
-  const slow = readSwipe(stroke(60, 260, -60, 260, 260), S); const fast = readSwipe(stroke(120, 260, -120, 260, 90), S);
+  const slow = swipe(0.3, 1, -0.3, 1, 260); const fast = swipe(0.6, 1, -0.6, 1, 90);
   assert.ok(Math.abs(fast.spin) > Math.abs(slow.spin) * 1.5);
-  assert.equal(readSwipe(stroke(0, 0, 6, 4), S), null); assert.equal(readSwipe(stroke(0, 0, 60, 0, 900), S), null);
+  assert.equal(swipe(0, 0, 0.03, 0.02), null); assert.equal(swipe(0, 0, 0.3, 0, 900), null);
 });
 
 test('every level moment is a stomped landing with the promised degrees', () => {
-  for (const over of [0, 0.2, 0.4, 0.55, 0.7, 0.9]) for (const dir of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const turn of [1, -1]) for (const rate of [160, 300, 480, 700]) {
-    const f = makeFlight({ over, dir, turn, power: (rate - 150) / 560, rate });
+  for (const zone of ['flip', 'both', 'cork', 'spin']) for (const dir of SIDES) for (const turn of [1, -1]) for (const rate of [160, 300, 480, 700]) {
+    const f = makeFlight({ zone, dir, turn, power: (rate - 150) / 560, rate });
     for (const l of levels(f)) {
-      const r = classify(pathOf(f, l.t)); const what = `${JSON.stringify({ over, dir, turn, rate })} at ${l.t.toFixed(2)} -> ${r.id}`;
-      assert.equal(gradeLanding(r).landing, 'stomped', what); assert.equal(r.spin + 360 * r.flips, l.deg, what);
+      const r = classify(pathOf(f, l.t)); const what = `${JSON.stringify({ zone, dir, turn, rate })} at ${l.t.toFixed(2)} -> ${r.id}`;
+      assert.equal(gradeLanding(r).landing, 'stomped', what); assert.equal(r.spin + 360 * r.flips, l.deg, what); assert.equal(judge(f, l.t).landing, 'stomped', what);
     }
   }
 });
 
 test('every trick in the book can be flicked when the game asks for it', () => {
   // Real strokes only: straight lines across the screen, at human speeds.
-  const strokes = []; for (const at of [0, 40, 60, 80, 100, 130, 260]) for (const L of [60, 90, 130, 180]) for (const ms of [70, 100, 160, 240]) for (const s of [1, -1]) for (const o of [1, -1]) { strokes.push(stroke(-s * L, o * at, s * L, o * at, ms), stroke(o * at, -s * L, o * at, s * L, ms)); }
+  const strokes = []; for (const at of [0, 0.2, 0.34, 0.42, 0.5, 0.65, 1]) for (const L of [0.3, 0.45, 0.65, 0.9]) for (const ms of [70, 100, 160, 240]) for (const s of [1, -1]) for (const o of [1, -1]) { strokes.push(stroke(-s * L, o * at, s * L, o * at, ms), stroke(o * at, -s * L, o * at, s * L, ms)); }
   const missing = [];
   for (const id of ALL_IDS) for (const stance of ['regular', 'goofy']) {
     const aim = parseId(id);
-    const hit = strokes.some((p) => { const f = readSwipe(p, S, aim); return f && levels(f).some((l) => l.t < f.T && classify(pathOf(f, l.t), { stance }).id === id); });
+    const hit = strokes.some((p) => { const f = readSwipe(p, board, aim); return f && levels(f).some((l) => l.t < f.T && classify(pathOf(f, l.t), { stance }).id === id); });
     if (!hit) missing.push(`${trickName(id)} (${stance})`);
   }
   assert.deepEqual(missing, []);
@@ -59,19 +69,30 @@ test('every trick in the book can be flicked when the game asks for it', () => {
 
 test('without a request, a swipe still finds most of the book', () => {
   const got = new Set();
-  for (let over = 0; over <= 1; over += 0.05) for (const dir of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const turn of [1, -1]) for (let power = 0; power <= 1; power += 0.05) {
-    const f = makeFlight({ over, dir, turn, power, rate: 150 + 610 * power ** 0.85 }); for (const l of levels(f)) if (l.t < f.T) got.add(classify(pathOf(f, l.t)).id);
+  for (const zone of ['flip', 'both', 'cork', 'spin']) for (const dir of SIDES) for (const turn of [1, -1]) for (let power = 0; power <= 1.001; power += 0.02) {
+    const f = makeFlight({ zone, dir, turn, power }); for (const l of levels(f)) if (l.t < f.T) got.add(classify(pathOf(f, l.t)).id);
   }
-  const n = ALL_IDS.filter((id) => got.has(id)).length; assert.ok(n >= 55, `${n} of ${ALL_IDS.length}`);
+  const n = {}; for (const id of ALL_IDS) if (got.has(id)) n[rating(id)] = (n[rating(id)] || 0) + 1;
+  assert.deepEqual(n, { green: 4, blue: 18, black: 26, double: 6 }); assert.ok([...got].filter((id) => rating(id) === 'double').length >= 20, 'enough double blacks to keep going once the storm has closed the rest');
   // Nothing absurd: one flick cannot do more than riders have really done.
   for (const id of got) { const t = parseId(id); assert.ok(t.spin + 360 * t.flips <= 1980 && t.flips <= 3, trickName(id)); }
 });
 
-test('timing decides the landing', () => {
-  const f = makeFlight({ over: 1, dir: [1, 0], turn: 1, power: 0.3, rate: 350 }); const { t } = levels(f)[0];
-  const grade = (d) => { const g = gradeLanding(classify(pathOf(f, t + d))); return g.landing || g.bail; };
-  assert.equal(grade(0), 'stomped'); assert.equal(grade(0.05), 'stomped'); assert.equal(grade(0.1), 'clean'); assert.equal(grade(0.15), 'sketchy'); assert.equal(grade(0.25), 'edge'); assert.equal(grade(0.5), 'scorpion');
+test('timing decides the landing, and the game can say by how much you missed', () => {
+  const f = makeFlight({ zone: 'spin', turn: 1, power: 0.3, rate: 350 }); const { t } = levels(f)[0];
+  const grade = (d) => { const g = judge(f, t + d); return g.landing || g.bail; };
+  assert.deepEqual([0, 0.05, -0.05, 0.08, 0.15, -0.15, 0.2].map(grade), ['stomped', 'stomped', 'stomped', 'clean', 'sketchy', 'sketchy', 'edge']);
+  assert.equal(timing(judge(f, t + 0.004)), 'Dead on'); assert.equal(timing(judge(f, t + 0.05)), '0.05 s late'); assert.equal(timing(judge(f, t - 0.08)), '0.08 s early'); assert.equal(timing({ dropped: true }), 'No tap');
   assert.ok(heightAt(f, f.T / 2) > 1 && Math.abs(heightAt(f, f.T)) < 1e-9); assert.equal(flightAt(f, 0)[0], 1);
+});
+
+test('bigger tricks, grabs and storms leave less room for error', () => {
+  const at = (deg, flips = 0, o) => tolerance({ deg, flips }, o);
+  assert.ok(at(360) > at(720) && at(720) > at(1080)); assert.ok(at(360, 1) > at(720, 2) && at(720, 2) > at(1080, 3)); assert.ok(at(360, 1) > at(720, 1));
+  assert.ok(at(360, 1, { grab: true }) < at(360, 1)); assert.equal(at(360, 1, { storm: 0.5 }), at(360, 1) / 2);
+  const f = makeFlight({ zone: 'flip', dir: [-1, 0], power: 0.7 }); const [one, two] = levels(f).map((l) => windowsAt(f, l)); assert.ok(one.hot > two.hot && one.fine > one.hot && two.hot > 0.02, 'a double still leaves a human a chance');
+  // What the bar shows is what the judge goes by.
+  const l = levels(f)[1]; for (const s of [1, -1]) { assert.equal(judge(f, l.t + s * windowsAt(f, l).hot * 0.98).landing, 'stomped'); assert.equal(judge(f, l.t + s * windowsAt(f, l).fine * 0.98).landing, 'clean'); }
 });
 
 test('where the finger lands picks the grab, the middle is none', () => {
@@ -96,15 +117,14 @@ test('best scores are kept apart for throwing and flicking', () => {
 });
 
 test('the swipe drawn for every trick really does that trick, in every stance', () => {
-  const size = 390; const missed = [];
+  const missed = [];
   for (const id of ALL_IDS) for (const stance of ['regular', 'goofy']) for (const switched of [false, true]) {
     if (id === 'air') continue;
-    const s = strokeFor(id, { stance, switched }); const aim = parseId(id); let ok = false;
-    for (const time of [0.30, 0.22, 0.16, 0.12, 0.09, 0.07]) {
-      const pts = Array.from({ length: 9 }, (_, i) => ({ x: (s.from[0] + (s.to[0] - s.from[0]) * (i / 8)) * size, y: (s.from[1] + (s.to[1] - s.from[1]) * (i / 8)) * size, t: (i / 8) * time }));
-      const f = readSwipe(pts, size, aim); if (!f) continue;
-      if (switched && f.axis) f.axis = f.axis.map((v) => -v);
-      ok ||= levels(f).some((l) => l.t <= f.T && classify(pathOf(f, l.t), { stance, switched }).id === id);
+    const opts = { stance, switched }; const s = strokeFor(id, opts); let ok = false;
+    for (const aim of [parseId(id), null]) for (const ms of [300, 220, 160, 120, 90, 70]) { // asked for or not
+      const f = readSwipe(stroke(...s.from, ...s.to, ms), board, aim); if (!f) continue; if (switched && f.axis) f.axis = f.axis.map((v) => -v);
+      if (!levels(f).some((l) => l.t < f.T && classify(pathOf(f, l.t), opts).id === id)) continue;
+      if (aim) { ok = true; assert.equal(swipeFault(f, id, opts), '', `${id}: nothing wrong with the right swipe`); }
     }
     if (!ok) missed.push(`${id} ${stance}${switched ? ' switch' : ''}`);
   }
@@ -112,11 +132,26 @@ test('the swipe drawn for every trick really does that trick, in every stance', 
 });
 
 test('the words for a swipe match the drawing', () => {
-  assert.match(howToFlick('back1'), /^Swipe left, straight through the middle\. Land after one flip\.$/);
-  assert.match(howToFlick('tame2'), /^Swipe up, .*two flips/);
-  assert.match(howToFlick('spin-fs-360'), /^Swipe left across the top.*360/);
+  assert.equal(howToFlick('back1'), 'Swipe left, right between the feet. Tap after one flip.');
+  assert.equal(howToFlick('tame2'), 'Swipe up, right between the feet, hard. Tap after two flips.');
+  assert.equal(howToFlick('spin-fs-360'), 'Swipe left across the top end. Tap to land on 360.');
+  assert.equal(howToFlick('back1-bs-180'), 'Swipe left over the bottom foot. Tap to land on 540.');
   assert.match(howToFlick('spin-fs-360', { stance: 'goofy' }), /^Swipe right/);
-  for (const id of ALL_IDS) assert.ok(howToFlick(id).length < 110, id);
+  for (const id of ALL_IDS) assert.ok(howToFlick(id).length < 90, id);
+  assert.deepEqual([{ deg: 360, flips: 1 }, { deg: 720, flips: 2 }, { deg: 540, flips: 1 }, { deg: 180, flips: 0 }, { deg: 0, flips: 0 }].map(markName), ['Flip', 'Double', '540', '180', 'Land']);
+});
+
+test('the coach says what was wrong: the swipe first, then the tap', () => {
+  const o = { stance: 'regular' }; const go = (zone, dir, turn, power) => makeFlight({ zone, dir, turn, power });
+  assert.match(swipeFault(go('spin', [1, 0], 1, 0.4), 'back1', o), /That was a spin\. Swipe between the feet/);
+  assert.match(swipeFault(go('flip', [1, 0], 1, 0.4), 'back1', o), /Wrong way over\. Swipe left/);
+  assert.match(swipeFault(go('flip', [0, 1], 1, 0.4), 'spin-bs-180', o), /That flipped/);
+  assert.match(swipeFault(go('both', [-1, 0], 1, 0.4), 'back1', o), /turned as well as flipped/);
+  assert.match(swipeFault(go('flip', [-1, 0], 1, 0.1), 'back2', o), /Swipe faster, to get it round to Double/);
+  const f = go('flip', [-1, 0], 1, 0.7); const jump = (t, more) => ({ flight: f, res: classify(pathOf(f, t), o), ...judge(f, t), ...more }); const [one, two] = levels(f);
+  assert.equal(coachFlick(jump(one.t), 'back1', o), 'That is the one.');
+  assert.match(coachFlick(jump(two.t), 'back1', o), /go round too far\. Tap on Flip/); assert.match(coachFlick(jump(one.t), 'back2', o), /too soon\. Wait for Double/);
+  assert.match(coachFlick(jump(f.T, { dropped: true, bail: 'late' }), 'back1', o), /Tap when the needle is on Flip/);
 });
 
 const win = { handlers: {}, addEventListener(n, f) { (this.handlers[n] ||= new Set()).add(f); }, removeEventListener(n, f) { this.handlers[n]?.delete(f); }, fire(n, e) { this.handlers[n]?.forEach((f) => f(e)); } };
@@ -124,13 +159,63 @@ globalThis.window ||= win; const rig = { el: win, w: 390, h: 844, glass: (e) => 
 const key = (k, type = 'keydown') => win.fire(type, { type, key: k, preventDefault() {}, repeat: false });
 
 test('the grab written on a spot is the grab you get there, riding either way', () => {
-  for (const stance of ['regular', 'goofy']) for (const switched of [false, true]) for (const [id, [x, y]] of Object.entries(grabSpots({ stance, switched }))) {
-    const opts = { stance, switched }; const flick = new FlickInput({ rig, surface: win, on: {}, now: () => 0 }); flick.arm({ ...opts, grabs: true });
-    assert.equal(flick.settle({ opts, hits: [{ x: x * 0.85, y: y * 0.9, t0: 0, t1: 0.1 }] }).grab, id, `flicking ${stance} ${switched ? 'switch' : ''} ${id}`);
-    flick.close();
-    // A thrown phone really has been turned round, so its own left and right swap.
-    const d = switched ? -1 : 1; assert.equal(grabFrom([{ x: d * x * 0.85, y: d * y * 0.9 }], opts), id, `throwing ${stance} ${switched ? 'switch' : ''} ${id}`);
+  for (const [w, h] of [[390, 844], [320, 568], [1280, 720]]) for (const stance of ['regular', 'goofy']) for (const switched of [false, true]) {
+    const opts = { stance, switched }; const spots = Object.entries(grabPoints({ w, h }, opts)); const seen = [];
+    for (const [id, [x, y]] of spots) {
+      let t = 5; const flick = new FlickInput({ rig: { ...rig, w, h }, surface: win, on: {}, now: () => t }); flick.arm({ ...opts, grabs: true }); flick.launch(makeFlight({ zone: 'flip', dir: [-1, 0], power: 0.4 }));
+      t = 5 + levels(flick.flight)[0].t + 0.03; const off = 30 * Math.SQRT1_2; win.fire('pointerdown', { pointerId: 1, x: x + off, y: y - off }); // a thumb's width off
+      assert.equal(flick.settle(flick.cur).grab, id, `flicking ${stance} ${switched ? 'switch' : ''} ${id} on ${w} x ${h}`); seen.push([x, y]); flick.close(); win.handlers = {};
+    }
+    // The names stand apart, on the screen, and the middle of it is free for a plain landing.
+    for (const [x, y] of seen) { assert.ok(x > 40 && x < w - 40 && y > 40 && y < h - 40); assert.ok(Math.hypot(x - w / 2, y - h * 0.475) > 60); for (const q of seen) assert.ok(q[0] === x && q[1] === y || Math.hypot(q[0] - x, q[1] - y) > 96, `${w} x ${h}`); }
   }
+  // A thrown phone really has been turned round, so its own left and right swap.
+  for (const stance of ['regular', 'goofy']) for (const switched of [false, true]) for (const [id, [x, y]] of Object.entries(grabSpots({ stance, switched }))) { const d = switched ? -1 : 1; assert.equal(grabFrom([{ x: d * x * 0.85, y: d * y * 0.9 }], { stance, switched }), id, `throwing ${stance} ${switched ? 'switch' : ''} ${id}`); }
+});
+
+// One player's screen: a clock turned by hand, and fingers.
+function table(over = {}) {
+  const me = { t: 100, log: [], jump: null }; const surface = { on: {}, addEventListener(n, f) { this.on[n] = f; }, setPointerCapture() {} };
+  const say = (n) => (...a) => { me.log.push(n); return over[n]?.(...a); };
+  me.input = new FlickInput({ rig, surface, on: { ...Object.fromEntries(['touch', 'drag', 'allow', 'launch', 'weak', 'skip'].map((n) => [n, say(n)])), land: (j) => { me.log.push('land'); me.jump = j; } }, now: () => me.t }); me.input.map = board;
+  me.touch = (n, x, y, id = 1) => surface.on[`pointer${n}`]({ pointerId: id, x, y });
+  me.swipe = (pts = stroke(0.45, 0, -0.45, 0)) => { const t0 = me.t; pts.forEach((p, i) => { me.t = t0 + p.t; me.touch(i ? 'move' : 'down', p.px, p.py); }); const e = pts.at(-1); me.touch('up', e.px, e.py); };
+  return me;
+}
+const READY = { stance: 'regular', switched: false, grabs: true, aim: null };
+
+test('a jump from the first touch to the landing', () => {
+  const g = table(); g.input.arm(READY); g.swipe();
+  assert.equal(g.input.state, 'air'); assert.deepEqual([g.log[0], g.log.at(-2), g.log.at(-1)], ['touch', 'allow', 'launch']); const start = g.t;
+  g.t = start + 0.1; g.touch('down', 195, 400); g.touch('up', 195, 400); assert.equal(g.input.state, 'air', 'a stray second tap straight after the swipe does not count');
+  const mark = levels(g.input.flight)[0]; g.t = start + mark.t + 0.03; g.touch('down', 195, 400); // the eye is a little behind
+  assert.equal(g.input.state, 'landed'); assert.equal(g.jump.landing, 'stomped'); assert.equal(g.jump.res.id, 'back1'); assert.equal(timing(g.jump), 'Dead on'); assert.equal(g.jump.dropped, false);
+});
+
+test('never tapping is a crash of its own, and the storm asks for tidier landings', () => {
+  const g = table(); g.input.arm(READY); g.swipe(); g.t += g.input.flight.T + LATE - 0.01; g.input.tick(); assert.equal(g.input.state, 'air'); g.t += 0.02; g.input.tick(); assert.equal(g.jump.bail, 'late'); assert.equal(g.jump.dropped, true);
+  const off = (storm) => { const s = table(); s.input.arm({ ...READY, storm }); s.swipe(); const l = levels(s.input.flight)[0]; s.t += l.t + 0.03 + windowsAt(s.input.flight, l).hot * 0.9; s.touch('down', 195, 400); return s.jump.landing || s.jump.bail; };
+  assert.deepEqual([1, 0.7, 0.35].map(off), ['stomped', 'clean', 'sketchy']);
+});
+
+test('time can be slowed for a lesson without the flight jumping', () => {
+  const g = table(); g.input.arm(READY); g.swipe(); const start = g.t; g.t = start + 0.4; assert.ok(Math.abs(g.input.aloft - 0.4) < 1e-9);
+  g.input.slow(0.1); assert.ok(Math.abs(g.input.aloft - 0.4) < 1e-9); g.t += 1; assert.ok(Math.abs(g.input.aloft - 0.5) < 1e-9); g.input.slow(1); g.t += 0.1; assert.ok(Math.abs(g.input.aloft - 0.6) < 1e-9);
+});
+
+test('a swipe while the last trick is on show goes straight into the next one', () => {
+  const g = table({ skip: () => g.input.arm(READY) }); g.input.arm(READY); g.input.rest(); g.swipe(); assert.equal(g.log.filter((x) => x === 'skip').length, 1); assert.equal(g.input.state, 'air'); assert.equal(g.input.flight.flip > 0, true);
+  const h = table({ skip: () => h.input.arm(READY) }); h.input.arm(READY); h.input.rest(); h.touch('down', 195, 400); h.touch('up', 196, 401); assert.equal(h.log.includes('skip'), false, 'a tap is left to the page'); assert.equal(h.input.state, 'shown');
+});
+
+test('a swipe the lesson does not want is handed back', () => {
+  const g = table({ allow: (f) => f.flip > 0 }); g.input.arm(READY); g.swipe(stroke(0.35, 1, -0.35, 1)); assert.equal(g.input.state, 'ready'); assert.equal(g.log.at(-1), 'weak'); g.swipe(); assert.equal(g.input.state, 'air');
+});
+
+test('riding switch, a swipe still sends the board the way it was pushed', () => {
+  // On the screen the board turns the same way; to the rider it is the other trick.
+  const f = (switched) => { const g = table(); g.input.arm({ ...READY, switched }); g.swipe(); return classify(pathOf(g.input.flight, levels(g.input.flight)[0].t), { stance: 'regular', switched }).id; };
+  assert.equal(f(false), 'back1'); assert.equal(f(true), 'front1');
 });
 
 test('a Straight Air can be done from the keyboard when it is asked for, and only then', () => {

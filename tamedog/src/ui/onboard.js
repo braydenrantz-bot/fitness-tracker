@@ -52,12 +52,12 @@ export function Onboard(app, { from = null, step = null } = {}) {
     stance() {
       const choose = (s) => { app.store.set({ stance: s }); app.stage.setStance(s); if (app.control === 'throw') steps.level(); else steps.first(); };
       const b = (s, name, line) => h('button', { onclick: () => choose(s), 'aria-pressed': String(app.d.ready && app.d.stance === s) }, raw(FEET(s === 'goofy')), h('span', h('b', name), line));
-      put(again ? null : dots('stance'), title('Which foot goes first?'), h('p', 'Run and slide on a slippery floor. The foot in front is your front foot.'), h('div.pick', b('regular', 'Regular', 'Left foot first'), b('goofy', 'Goofy', 'Right foot first')));
+      put(again ? null : dots('stance'), title('Which foot goes first?'), h('p', 'Picture sliding on ice in socks. Which foot leads?'), h('div.pick', b('regular', 'Regular', 'Left foot first'), b('goofy', 'Goofy', 'Right foot first')));
     },
 
     level() {
       ball = h('i'); const ring = h('div.level', ball); const msg = h('p', { style: { textAlign: 'center' }, role: 'status' }, 'Hold it flat in your hand, screen up.'); still = 0; let under = 0;
-      put(title('Hold it like a tray'), h('p', 'Every throw starts and ends like this, with the top of the phone pointing away from you.'), ring, msg, h('button.btn.quiet', { style: { width: '100%' }, onclick: () => { app.motion.frame.confirmFaceUp(app.motion.lastRaw?.a); steps.first(); } }, 'It is flat already'));
+      put(title('Hold it like a tray'), h('p', 'Start every throw like this: flat, screen up, with the top of the phone pointing away from you.'), ring, msg, h('button.btn.quiet', { style: { width: '100%' }, onclick: () => { app.motion.frame.confirmFaceUp(app.motion.lastRaw?.a); steps.first(); } }, 'It is flat already'));
       feel = (s) => {
         if (!ball || gone) return; const g = Math.hypot(...s.a) || 1; const x = s.a[0] / g; const y = s.a[1] / g; const up = s.a[2] / g; const flat = up > 0.965 && Math.abs(g - 9.81) < 1.6; const clampR = (v) => Math.max(-44, Math.min(44, v * 120));
         ball.style.transform = `translate(${clampR(x)}px,${clampR(-y)}px)`; ring.classList.toggle('ok', flat); still = flat ? still + 1 : 0; under = up < -0.9 ? under + 1 : 0;
@@ -71,7 +71,7 @@ export function Onboard(app, { from = null, step = null } = {}) {
       ball = null; feel = null;
       const was = app.d.ready; app.store.set({ ready: true }); app.d.seen.step = null; app.store.save();
       if (again && was) return app.show(Settings);
-      return app.play({ mode: 'free', lesson: { next: () => (app.rival ? opening(app) : app.show(Home, { hello: true })) } });
+      return app.play({ mode: 'free', lesson: { next: () => (app.rival ? opening(app) : app.control === 'flick' ? app.play({ mode: 'lap', intro: true }) : app.show(Home, { hello: true })) } });
     },
   };
 

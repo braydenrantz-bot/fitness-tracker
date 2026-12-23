@@ -57,4 +57,4 @@ export function Shop(app, tab = 'boards') {
   return { el, enter() { stock(); if (kind === 'boards') app.stage.rack(); else app.stage.home(); }, leave() { app.theme(); }, layout };
 }
 
-const SKY_BLURB = { bluebird: 'Not a cloud that matters. The day everyone calls in sick.', lastchair: 'Four in the afternoon. The snow turns the colour of a peach.', nightlaps: 'Floodlights, stars, and nobody in the queue.', powderday: 'You cannot see the lift, so nobody can see you fall.', slushcup: 'April. T-shirts. Snow like a milkshake.' };
+const SKY_BLURB = { bluebird: 'Not a cloud that matters. The day everyone calls in sick.', alpenglow: 'Four in the afternoon. The snow turns the color of a peach.', nightlaps: 'Floodlights, stars, and nobody in the queue.', powderday: 'You cannot see the lift, so nobody can see you fall.', slushcup: 'April. T-shirts. Snow like a milkshake.' };

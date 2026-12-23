@@ -11,8 +11,9 @@ export const MODES = {
 };
 
 export const FLOW_MAX = 5;
+export const NEW_TRICK = 25; // flakes for landing something for the first time
 export const SWITCH_MULT = 1.2;
-export const MONEY_MULT = 2; // the last jump of a Park Lap, the money booter
+export const MONEY_MULT = 1.5; // the last jump of a Park Lap, the money booter
 const DECAY = [1, 0.6, 0.3, 0.1];
 const ORDER = ['green', 'blue', 'black', 'double'];
 const round10 = (x) => Math.round(x / 10) * 10;
@@ -20,7 +21,8 @@ const round10 = (x) => Math.round(x / 10) * 10;
 /** Which trails are still open on this jump of Last Chair (0-based). */
 export const lowestOpen = (jump) => ORDER[Math.min(3, Math.floor(jump / 5))];
 export const isOpen = (id, jump) => ORDER.indexOf(rating(id)) >= ORDER.indexOf(lowestOpen(jump));
-export const NEXT_CLOSURE = 5;
+/** With every trail closed the storm takes over: each landing has to be tidier than the last. */
+export const stormAt = (jump) => (jump < 15 ? 1 : Math.max(0.35, 0.955 ** (jump - 14)));
 
 /**
  * Score one throw against the ones before it.
@@ -29,10 +31,9 @@ export const NEXT_CLOSURE = 5;
 export function score(jump, before = [], { flow = 1, mult = 1 } = {}) {
   if (jump.bail) return { points: 0, parts: [], repeat: 0, base: 0 };
   const recent = before.slice(-6);
-  const same = recent.filter((j) => !j.bail && j.id === jump.id && j.switched === jump.switched);
-  const exact = same.filter((j) => (j.grab || null) === (jump.grab || null)).length;
-  // A new grab on an old trick is worth more than the same thing again.
-  const decay = same.length ? (exact ? DECAY[Math.min(same.length, DECAY.length - 1)] : 0.8) : 1;
+  // The same trick again is worth less each time, whatever the hands are doing.
+  const same = recent.filter((j) => !j.bail && j.id === jump.id && j.switched === jump.switched).length;
+  const decay = DECAY[Math.min(same, DECAY.length - 1)];
   const base = basePoints(jump.id);
   const parts = [];
   const land = LANDINGS[jump.landing];
@@ -43,7 +44,7 @@ export function score(jump, before = [], { flow = 1, mult = 1 } = {}) {
   if (flow > 1) parts.push({ label: 'Flow', mult: flow });
   if (mult !== 1) parts.push({ label: 'Money booter', mult });
   const points = round10(parts.reduce((p, x) => p * x.mult, base));
-  return { points: Math.max(10, points), parts, repeat: exact, base };
+  return { points: Math.max(10, points), parts, repeat: same, base };
 }
 
 /** A scored run: Park Lap or Last Chair. */
@@ -57,6 +58,8 @@ export class Run {
   get left() { return this.mode === 'lap' ? MODES.lap.jumps - this.n : Infinity; }
   get money() { return this.mode === 'lap' && this.left === 1; }
   get lives() { return MODES.chair.bails - this.strikes; }
+  /** How tidy the next landing has to be: 1 is a clear day. */
+  get storm() { return this.mode === 'chair' ? stormAt(this.n) : 1; }
   /** Rating closed off by the storm, or null while everything is open. */
   get closed() { if (this.mode !== 'chair') return null; const i = ORDER.indexOf(lowestOpen(this.n)); return i ? ORDER[i - 1] : null; }
 
@@ -78,14 +81,14 @@ export class Run {
 
   get best() { return this.jumps.filter((j) => j.points > 0).sort((a, b) => b.points - a.points)[0] || null; }
 
-  /** Lift-pass money: a little for the score, nothing for height or airtime. */
-  get flakes() { return Math.min(150, Math.floor(this.total / 120) + this.jumps.filter((j) => j.landing === 'stomped').length); }
+  /** Lift-pass money: a little for the score, and never a lot. Nothing for height or airtime. */
+  get flakes() { return Math.round(8 * Math.log2(1 + this.total / 1000)) + this.jumps.filter((j) => j.landing === 'stomped' && !j.shut).length; }
 }
 
-/** The colour a finished run earns. */
-export const GRADES = { lap: [0, 2500, 7000, 15000], chair: [0, 3000, 9000, 20000] };
-export function gradeRun(mode, total) {
-  const t = GRADES[mode]; let i = 0; while (i < 3 && total >= t[i + 1]) i++;
+/** The colour a finished run earns. A thumb is quicker to train than a throw, so flicking has its own. */
+export const GRADES = { throw: { lap: [0, 2500, 7000, 15000], chair: [0, 3000, 9000, 20000] }, flick: { lap: [0, 4000, 12000, 22000], chair: [0, 10000, 35000, 90000] } };
+export function gradeRun(mode, total, control = 'throw') {
+  const t = GRADES[control][mode]; let i = 0; while (i < 3 && total >= t[i + 1]) i++;
   return { sign: ORDER[i], next: i < 3 ? t[i + 1] : null };
 }
 

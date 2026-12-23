@@ -4,7 +4,7 @@
 
 import { RAD, clamp, qFromAxisAngle, qMul, qNormalize, yawQuat } from '../core/quat.js';
 import { withRates } from '../core/sim.js';
-import { classify, gradeLanding, grabFrom, parseId, turnWord } from '../core/tricks.js';
+import { classify, grabSpots, parseId, turnWord } from '../core/tricks.js';
 
 const LAG = 0.03; // s between what is on the glass and what the finger does about it
 export const LATE = 0.12; // s after touchdown before it counts as a crash
@@ -20,64 +20,104 @@ export function flightAt(f, t) {
 export const heightAt = (f, t) => 4 * f.h * (t / f.T) * (1 - t / f.T);
 
 /** Moments the board comes round level, with the degrees a landing there is worth. */
-export function levels(f) {
+export function levels(f, until = f.T + 0.02) {
   const out = [];
   const step = f.flip ? 360 / Math.abs(f.flip) : Math.abs(f.spin) > 1 ? 180 / Math.abs(f.spin) : null;
   if (!step) return [{ t: f.T * 0.8, deg: 0, flips: 0 }];
-  for (let i = 1; i * step < f.T + 0.02; i++) {
+  for (let i = 1; i * step < until; i++) {
     const spun = Math.abs(f.spin) * i * step; const off = Math.abs(spun / 180 - Math.round(spun / 180));
     if (off < 0.02) out.push({ t: i * step, deg: Math.round((f.flip ? 360 * i : 0) + spun), flips: f.flip ? i : 0 });
   }
   return out;
 }
 
-const straightAir = () => ({ T: 1.1, h: 1.1, spin: 0, flip: 0, axis: null, lean: 0, power: 0.2 });
+// ---- landing -------------------------------------------------------------
+
+// Degrees of rotation a tap may be out by, for each grade of landing.
+const HOT = 20; const FINE = 38; const EDGE = 64;
+const PER_FLIP = [1, 1, 0.7, 0.5]; const PER_TURN = [1, 1, 1, 0.9, 0.8, 0.7, 0.6, 0.5];
+const rateOf = (f) => Math.max(Math.abs(f.flip), Math.abs(f.spin));
 
 /**
- * Read a swipe. points: [{x, y, t}] in px and s, relative to the board's centre,
- * y up; size: the shorter side of the screen in px.
- * aim: the trick the game has asked for, if any. A swipe that goes the right way
- * is read as an attempt at it; direction, power and timing stay up to the player.
+ * How forgiving a mark is: 1 is easy. Each flip after the first and each half
+ * turn after a 360 asks for more, and so do a grab and a storm.
+ */
+export function tolerance(level, { grab = false, storm = 1 } = {}) {
+  const half = Math.round((level.deg - 360 * level.flips) / 180);
+  const k = level.flips ? PER_FLIP[Math.min(3, level.flips)] * (half > 1 ? 0.85 : half ? 0.95 : 1) : PER_TURN[Math.min(7, half)];
+  return k * (grab ? 0.8 : 1) * storm;
+}
+
+/** Half widths of a mark in seconds: { hot, fine }. */
+export function windowsAt(f, level, o) { const k = tolerance(level, o); const r = rateOf(f) || 200; return { hot: (HOT * k) / r, fine: (FINE * k) / r }; }
+
+/** Judge a tap at time t: { level, miss (s, + is late), landing | bail }. */
+export function judge(f, t, o) {
+  const r = rateOf(f); if (r < 1) return { level: levels(f)[0], miss: 0, landing: 'stomped' };
+  const level = levels(f, f.T + 0.3).reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a)); const miss = t - level.t;
+  const out = (Math.abs(miss) * r) / tolerance(level, o);
+  return { level, miss, ...(out <= HOT ? { landing: 'stomped' } : out <= FINE ? { landing: 'clean' } : out <= EDGE ? { landing: 'sketchy' } : { bail: 'edge' }) };
+}
+
+/** How a tap was timed, in words. */
+export function timing({ miss = 0, dropped = false }) {
+  if (dropped) return 'No tap'; const s = Math.abs(miss);
+  return s < 0.0125 ? 'Dead on' : `${s.toFixed(2)} s ${miss > 0 ? 'late' : 'early'}`;
+}
+
+// ---- swiping -------------------------------------------------------------
+
+/**
+ * Where a stroke crosses the board decides what the board does: between the
+ * feet it flips, over a foot it flips and turns, past the feet it spins, and it
+ * tips over as it spins if that was not right at the end. Distances from the
+ * middle, in half lengths of the board. The bindings sit at 0.26 to 0.41.
+ */
+export const ZONES = [['flip', 0.27], ['both', 0.51], ['cork', 0.80], ['spin', Infinity]];
+const zoneFor = (aim) => (!aim ? null : aim.flips ? (aim.spin ? 'both' : 'flip') : aim.cork ? 'cork' : aim.spin ? 'spin' : null);
+
+export function zoneOf(d, aim = null) {
+  // The zone the game has asked for reaches a little further, so a near miss counts.
+  const i = ZONES.findIndex(([name]) => name === zoneFor(aim)); if (i >= 0 && d < ZONES[i][1] + 0.08 && d > (i ? ZONES[i - 1][1] - 0.08 : -1)) return ZONES[i][0];
+  return ZONES.find(([, to]) => d < to)[0];
+}
+
+const straightAir = () => ({ T: 1.1, h: 1.1, spin: 0, flip: 0, axis: null, lean: 0, power: 0.2 });
+const rateFor = (power) => 150 + 610 * power ** 0.85;
+
+/**
+ * Read a swipe. points: [{px, py, t}] in screen pixels and seconds.
+ * board: { size: what counts as a wide swipe, in px; under(px, py): the spot on
+ * the board below a pixel, see Stage.deckMap }.
+ * aim: the trick the game has asked for, if any. The right kind of swipe gets
+ * the right amount of turn; direction, power and timing stay up to the player.
  * Returns a flight, or null if it was too small to mean anything.
  */
-export function readSwipe(points, size, aim = null) {
+export function readSwipe(points, board, aim = null) {
   if (aim && !aim.flips && !aim.spin && points.length) return straightAir();
   if (points.length < 2) return null;
   const end = points[points.length - 1];
   // The part that matters is the flick at the end.
   let i = points.length - 2; while (i > 0 && end.t - points[i].t < 0.11) i--;
   const a = points[i]; const dt = Math.max(0.016, end.t - a.t);
-  const v = [(end.x - a.x) / dt / size, (end.y - a.y) / dt / size]; const speed = Math.hypot(...v);
-  const travel = Math.max(...points.map((p) => Math.hypot(p.x - points[0].x, p.y - points[0].y)));
+  const v = [(end.px - a.px) / dt / board.size, (a.py - end.py) / dt / board.size]; const speed = Math.hypot(...v);
+  const travel = Math.max(...points.map((p) => Math.hypot(p.px - points[0].px, p.py - points[0].py)));
   if (speed < 0.35 || travel < 24) return null;
-  const mx = (a.x + end.x) / 2; const my = (a.y + end.y) / 2; const r = Math.hypot(mx, my) || 1;
-  const d = Math.abs(mx * v[1] - my * v[0]) / speed; // how far from the centre the stroke passes
-  const over = Math.exp(-((d / (size * 0.26)) ** 2)); // 1 through the middle, 0 round the outside
-  const turn = (mx * v[1] - my * v[0]) / r; // + is anticlockwise
+  // How far from the middle of the board the stroke passes, and on which side.
+  const p = board.under(a.px, a.py); const q = board.under(end.px, end.py); const d = [q.x - p.x, q.y - p.y]; const side = (p.x * d[1] - p.y * d[0]) / (Math.hypot(...d) || 1); // + turns it anticlockwise
   const power = clamp((speed - 0.35) / 4.2, 0, 1);
-  const rate = 150 + 610 * power ** 0.85;
-  return aimed(makeFlight({ over, dir: v, turn: Math.sign(turn) || 1, power, rate }), aim);
+  return aimed(makeFlight({ zone: zoneOf(Math.abs(side), aim), dir: v, turn: Math.sign(side) || 1, power }), aim);
 }
 
-function aimed(f, aim) {
-  if (!aim) return f;
-  // Straight flips stay straight; anything meant to spin gets the right amount of it.
-  if (f.flip && aim.flips) share(f, aim.spin / 360 / aim.flips);
-  else if (!f.flip && aim.spin && !aim.flips) f.lean = aim.cork ? 58 : 0;
-  return f;
-}
+const aimed = (f, aim) => (aim?.flips && aim.spin && f.flip && f.spin ? share(f, aim.spin / 360 / aim.flips) : f);
 
-/** over: 0..1 flip share; dir: swipe direction; turn: spin direction. */
-export function makeFlight({ over, dir, turn, power, rate }) {
+/** zone: see ZONES; dir: swipe direction; turn: spin direction; power: 0..1. */
+export function makeFlight({ zone, dir, turn = 1, power, rate = rateFor(power) }) {
   const f = { T: 1.32 + 0.38 * power, h: 1.25 + 0.75 * power, spin: 0, flip: 0, axis: null, lean: 0, power, turn, rate };
-  if (over < 0.32) {
-    f.spin = turn * rate;
-    if (over > 0.10 && rate > 270) f.lean = 58; // a touch off axis: cork
-    return f;
-  }
+  if (zone === 'spin' || zone === 'cork') { f.spin = turn * rate; f.lean = zone === 'cork' ? 58 : 0; return f; }
   // Rolls the way you pushed it: sideways over an edge, lengthwise end over end.
   f.axis = Math.abs(dir[0]) >= Math.abs(dir[1]) ? [0, Math.sign(dir[0]), 0] : [-Math.sign(dir[1]), 0, 0];
-  return share(f, over > 0.80 ? 0 : over > 0.62 ? 0.5 : over > 0.46 ? 1 : 1.5);
+  return share(f, zone === 'flip' ? 0 : power > 0.66 ? 1 : 0.5);
 }
 
 // One flick has one lot of energy: the more it spins, the slower it flips.
@@ -89,123 +129,194 @@ export function pathOf(f, t) {
   return withRates(p, 1);
 }
 
+/** The trick a flight is on its way to: its name at the first mark. */
+export function promise(f, opts) { const l = levels(f, 9)[f.lean ? 1 : 0]; return classify(pathOf(f, l.t), opts).id; }
+
+// ---- grabs ---------------------------------------------------------------
+
+/** Where the grab names stand on a screen of w x h, in px: { nose: [x, y], ... }. A tap has to land on one. */
+export function grabPoints({ w, h }, opts) {
+  const reach = Math.min(w / 2 - 50, h * 0.40); const at = { 1: h * 0.150, 0.4: h * 0.345, '-0.4': h * 0.605, '-1': h - Math.max(h * 0.19, 138) };
+  return Object.fromEntries(Object.entries(grabSpots(opts)).map(([id, [x, y]]) => [id, [w / 2 + x * reach, at[y]]]));
+}
+
 export class FlickInput {
-  /** on: { touch(), launch(flight), land(jump), weak() } */
+  /** on: { touch(), drag(points), allow(flight), launch(flight), land(jump), weak(flight), skip() } */
   constructor({ rig, surface, on, now = () => performance.now() / 1000 }) {
-    this.kind = 'flick'; this.rig = rig; this.on = on; this.now = now; this.state = 'off';
+    this.kind = 'flick'; this.rig = rig; this.on = on; this.now = now; this.state = 'off'; this.storm = 1;
     surface.addEventListener('pointerdown', (e) => this.#down(e));
     surface.addEventListener('pointermove', (e) => this.#move(e));
     for (const n of ['pointerup', 'pointercancel']) surface.addEventListener(n, (e) => this.#up(e));
     this.surface = surface;
     this.keys = (e) => this.#key(e);
     window.addEventListener('keydown', this.keys); window.addEventListener('keyup', this.keys);
-    this.fingers = new Map();
+    this.fingers = new Map(); this.held = new Set();
   }
 
-  arm({ stance, switched, grabs = true, aim = null }) { this.stance = stance; this.switched = switched; this.grabs = grabs; this.aim = aim; this.state = 'ready'; this.points = null; this.flight = null; this.hold = null; }
+  /** storm: 1 on a clear day; below that every landing has to be tidier. */
+  arm({ stance, switched, grabs = true, aim = null, storm = 1 }) {
+    Object.assign(this, { stance, switched, grabs, aim, storm }); this.points = this.state === 'shown' && this.points?.length > 1 ? this.points : null; // a swipe that began on the last poster
+    this.state = 'ready'; this.flight = null; this.hold = null;
+  }
   disarm() { this.state = 'off'; this.points = null; this.flight = null; }
+  /** The last jump is on show: a swipe from here goes straight into the next one. */
+  rest() { this.state = 'shown'; this.points = null; }
   /** Let go of the page for good. */
   close() { this.disarm(); window.removeEventListener('keydown', this.keys); window.removeEventListener('keyup', this.keys); }
 
-  /** Shorter side of the playing area: swipes are measured against it. */
+  /** What counts as a wide swipe on this screen, in px. */
   get size() { return Math.min(this.rig.w, this.rig.h * 0.62); }
-  get middle() { return this.centre || { x: this.rig.w / 2, y: this.rig.h / 2 }; }
+  /** What swipes are measured against. `map` is the board as the waiting screen draws it: { at, under }, see Stage.deckMap. */
+  get board() { return { size: this.size, ...this.map }; }
 
-  #at(e) { const p = this.rig.local(e); const m = this.middle; return { x: p.x - m.x, y: m.y - p.y, t: this.now() }; }
+  #at(e) { const p = this.rig.local(e); return { px: p.x, py: p.y, t: this.now() }; }
 
   #down(e) {
-    const p = this.#at(e); const g = this.rig.local(e); this.fingers.set(e.pointerId, { x: (2 * g.x) / this.rig.w - 1, y: 1 - (2 * g.y) / this.rig.h, t0: p.t, t1: Infinity });
-    if (this.state === 'ready') { this.points = [p]; this.id = e.pointerId; try { this.surface.setPointerCapture(e.pointerId); } catch { /* synthetic */ } this.on.touch?.(p); } else if (this.state === 'air') this.#tap([...this.fingers.values()].filter((f) => f.t1 === Infinity));
+    const p = this.#at(e); this.fingers.set(e.pointerId, { px: p.px, py: p.py, t0: p.t, t1: Infinity });
+    if (this.state === 'ready' || this.state === 'shown') { this.points = [p]; this.id = e.pointerId; try { this.surface.setPointerCapture(e.pointerId); } catch { /* synthetic */ } if (this.state === 'ready') this.on.touch?.(); }
+    else if (this.state === 'air') this.#tap([...this.fingers.values()].filter((f) => f.t1 === Infinity));
     else if (this.state === 'landed' && this.cur && p.t - this.cur.at < 0.25) this.cur.hits.push(this.fingers.get(e.pointerId));
   }
 
-  #move(e) { if (this.state !== 'ready' || !this.points || e.pointerId !== this.id) return; this.points.push(this.#at(e)); this.on.drag?.(this.points); }
+  #move(e) {
+    if (!this.points || e.pointerId !== this.id) return; const p = this.#at(e); this.points.push(p);
+    if (this.state === 'shown' && Math.hypot(p.px - this.points[0].px, p.py - this.points[0].py) > 18) this.on.skip?.();
+    if (this.state === 'ready') this.on.drag?.(this.points);
+  }
 
   #up(e) {
     const f = this.fingers.get(e.pointerId); if (f) { f.t1 = this.now(); this.fingers.delete(e.pointerId); }
-    if (this.state !== 'ready' || !this.points || e.pointerId !== this.id) return;
+    if (!this.points || e.pointerId !== this.id) return;
+    if (this.state !== 'ready') { this.points = null; return; }
     this.points.push(this.#at(e));
-    const flight = readSwipe(this.points, this.size, this.aim); this.points = null;
-    if (flight) this.launch(flight); else this.on.weak?.();
+    const flight = this.read(this.points); this.points = null;
+    if (flight && this.on.allow?.(flight) !== false) this.launch(flight); else this.on.weak?.(flight);
   }
 
-  // Arrows flip, A and D spin: hold for power, let go to send it. In the air an
-  // arrow catches with that grab and space catches without one. When the trick
-  // asked for is a Straight Air, any of them just pops.
+  /** What a stroke would do, seen from the way the board is facing. */
+  read(points) { return this.#face(readSwipe(points, this.board, this.aim)); }
+  #face(f) { if (f?.axis && this.switched) f.axis = f.axis.map((v) => -v); return f; }
+
+  // Arrows flip, A and D spin, an arrow with A or D does both, Shift tips a
+  // spin into a cork: hold for power, let go to send it. In the air an arrow
+  // lands with that grab and space lands without one. When the trick asked for
+  // is a Straight Air, any of them just pops.
   #key(e) {
-    const k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1], a: 1, d: -1, A: 1, D: -1 }[e.key]; const down = e.type === 'keydown';
+    const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]; const turn = { a: 1, d: -1 }[e.key.toLowerCase?.()]; const down = e.type === 'keydown'; const k = dir || turn;
+    if (k) { if (down) this.held.add(e.key.toLowerCase()); else this.held.delete(e.key.toLowerCase()); }
     if (e.metaKey || e.ctrlKey || e.altKey || this.state === 'off') return;
-    if (this.state === 'air' && down && !e.repeat && (k || e.key === ' ')) { e.preventDefault(); const p = Array.isArray(k) ? { x: k[0] * 0.9 + (k[0] ? 0 : 0), y: k[1] * 0.9 + (k[0] ? 0.3 : 0) } : { x: 0, y: 0 }; this.#tap([{ ...p, t0: this.now(), t1: Infinity }]); return; }
+    if (this.state === 'air' && down && !e.repeat && (k || e.key === ' ')) { e.preventDefault(); const at = dir && Object.entries(grabSpots(this)).find(([, [x, y]]) => (dir[0] ? x === dir[0] && y > 0 : y === dir[1]))?.[0]; this.#tap(at ? [{ spot: at, t0: this.now(), t1: Infinity }] : []); return; }
     if (this.state !== 'ready') return;
     if (this.aim && !this.aim.flips && !this.aim.spin && (k || e.key === ' ')) { if (down && !e.repeat) { e.preventDefault(); this.launch(straightAir()); } return; }
     if (!k) return;
     e.preventDefault();
-    if (down && !e.repeat) { this.hold = { key: e.key, at: this.now() }; this.on.touch?.({ x: 0, y: 0 }); } else if (!down && this.hold?.key === e.key) {
-      const power = clamp((this.now() - this.hold.at) / 0.8, 0.08, 1); this.hold = null; const rate = 150 + 610 * power ** 0.85;
-      this.launch(aimed(makeFlight(Array.isArray(k) ? { over: 1, dir: k, turn: e.shiftKey ? -1 : 1, power, rate } : { over: 0, dir: [1, 0], turn: k, power, rate }), this.aim));
+    if (down && !e.repeat) { if (!this.hold) { this.hold = { at: this.now() }; this.on.touch?.(); } if (dir) this.hold.dir = dir; else this.hold.turn = turn; this.hold.cork = e.shiftKey; } else if (!down && this.hold) {
+      const { dir: d, turn: r, cork, at } = this.hold; this.hold = null; const power = clamp((this.now() - at) / 0.8, 0.08, 1);
+      const f = this.#face(aimed(makeFlight({ zone: d ? (r ? 'both' : 'flip') : cork ? 'cork' : 'spin', dir: d, turn: r, power }), this.aim)); if (this.on.allow?.(f) !== false) this.launch(f); else this.on.weak?.(f);
     }
   }
 
   launch(flight) {
-    if (this.switched && flight.axis) flight.axis = flight.axis.map((v) => -v); // the board is facing the other way
-    this.flight = flight; this.t0 = this.now(); this.state = 'air'; this.fingers.clear(); this.on.launch?.(flight);
+    this.flight = flight; this.t0 = this.now(); this.clock = { real: this.t0, t: 0, rate: 1 }; this.state = 'air'; this.fingers.clear(); this.on.launch?.(flight);
   }
 
-  get aloft() { return this.now() - this.t0; }
+  /** Seconds into the flight. */
+  get aloft() { const c = this.clock; return c.t + (this.now() - c.real) * c.rate; }
+  /** Slow the flight down: 1 is real time. */
+  slow(rate) { if (this.clock.rate !== rate) this.clock = { t: this.aloft, real: this.now(), rate }; }
 
   /** Call every frame while in the air. */
   tick() { if (this.state === 'air' && this.aloft > this.flight.T + LATE) this.#finish(this.flight.T, [], true); }
 
-  #tap(hits) { const t = this.aloft - LAG; if (t < 0.18) return; this.#finish(Math.min(t, this.flight.T), hits, false); }
+  #tap(hits) { const t = this.aloft - LAG * this.clock.rate; if (t < 0.18) return; this.#finish(Math.min(t, this.flight.T), hits, false); }
+
+  /** The grab named where a finger landed, if any. */
+  #spot(f) {
+    if (!this.grabs) return null; if (f.spot) return f.spot; const near = Math.max(50, Math.min(this.rig.w, this.rig.h) * 0.125);
+    const [id, d] = Object.entries(grabPoints(this.rig, this)).map(([k, [x, y]]) => [k, Math.hypot(x - f.px, y - f.py)]).sort((a, b) => a[1] - b[1])[0]; return d <= near ? id : null;
+  }
 
   #finish(t, hits, dropped) {
     const f = this.flight; const opts = { stance: this.stance, switched: this.switched };
-    const path = pathOf(f, t); const res = classify(path, opts);
+    const path = pathOf(f, t); const res = classify(path, opts); const grab = hits.map((h) => this.#spot(h)).find(Boolean) || null;
+    const verdict = dropped ? { bail: 'late', miss: LATE } : judge(f, t, { grab: !!grab, storm: this.storm }); if (verdict.bail === 'edge' && res.endTilt > 100) verdict.bail = 'scorpion';
     this.state = 'landed';
-    this.cur = { path, res, opts, at: this.now(), hits, dropped, flight: f, ...(dropped ? { bail: 'late', landing: undefined } : gradeLanding(res)) };
+    this.cur = { path, res, opts, at: this.now(), t, hits, dropped, flight: f, tapped: grab, ...verdict };
     this.on.land?.(this.cur);
   }
 
+  /** The last word on a jump, asked for once its replay has played. */
   settle(jump) {
     let grab = null;
-    if (!jump.bail && this.grabs && jump.hits.length) {
-      // On screen the board has been turned round for switch, so the taps are too.
-      const h = jump.opts.switched ? jump.hits.map((f) => ({ ...f, x: -f.x, y: -f.y })) : jump.hits; const held = h.some((f) => (f.t1 === Infinity ? this.now() : f.t1) - f.t0 > 0.7);
-      grab = grabFrom(h, jump.opts); if (grab === 'melon' && held) grab = 'method';
+    if (!jump.bail && jump.tapped) {
+      const at = jump.hits.map((h) => this.#spot(h)).filter(Boolean); const side = (id) => grabSpots(jump.opts)[id][0]; const held = jump.hits.some((h) => (h.t1 === Infinity ? this.now() : h.t1) - h.t0 > 0.7);
+      grab = at.some((id) => side(id) > 0) && at.some((id) => side(id) < 0) ? 'truck' : jump.tapped === 'melon' && held ? 'method' : jump.tapped;
     }
     return { ...jump, grab };
   }
 }
 
+// ---- teaching ------------------------------------------------------------
+
 /**
  * The swipe for a trick: { way, side, off, from, to }. way is the direction of
- * the stroke, off how far to the side of the middle it passes, and from/to are
- * its ends relative to the board's middle, in units of FlickInput.size, y up.
+ * the stroke, off how far from the middle of the board it passes, and from/to
+ * are its ends, as spots on the board: half lengths from the middle, y toward
+ * the top of the screen.
  */
 export function strokeFor(id, { stance = 'regular', switched = false } = {}) {
   const t = parseId(id); if (!t || id === 'air') return null;
   const mirrored = (stance === 'goofy') !== switched;
   const left = t.dir ? turnWord(t.dir, { stance, switched }) === 'left' : false;
   if (!t.flips) {
-    // Across the nose end; closer in, it tips as it turns.
-    const off = t.cork ? 0.33 : 0.52; const x = left ? -0.25 : 0.25;
+    const off = t.cork ? 0.655 : 1.02; const x = left ? -0.42 : 0.42;
     return { way: left ? 'left' : 'right', side: '', off, from: [-x, off], to: [x, off] };
   }
   const way = { back: mirrored ? 'right' : 'left', front: mirrored ? 'left' : 'right', wild: 'down', tame: 'up' }[t.over];
   const v = { left: [-1, 0], right: [1, 0], up: [0, 1], down: [0, -1] }[way];
   // Passing the middle on one side or the other decides which way it turns: x*vy - y*vx > 0 is left.
-  const off = t.spin ? 0.18 : 0; const n = left ? [v[1], -v[0]] : [-v[1], v[0]];
-  const half = v[0] ? 0.26 : 0.36; const at = (k) => [v[0] * half * k + n[0] * off, v[1] * half * k + n[1] * off];
-  const side = !t.spin ? '' : n[1] > 0 ? 'above' : n[1] < 0 ? 'below' : n[0] > 0 ? 'right of' : 'left of';
+  const off = t.spin ? 0.39 : 0; const n = left ? [v[1], -v[0]] : [-v[1], v[0]];
+  const half = v[0] ? 0.42 : 0.62; const at = (k) => [v[0] * half * k + n[0] * off, v[1] * half * k + n[1] * off];
+  const side = !t.spin ? '' : n[1] > 0 ? 'top' : n[1] < 0 ? 'bottom' : n[0] > 0 ? 'right' : 'left';
   return { way, side, off, from: at(-1), to: at(1) };
 }
+
+const FLIPS = ['', 'one flip', 'two flips', 'three flips'];
+const degreesOf = (t) => t.spin + 360 * t.flips;
+const OVER_A_FOOT = { top: 'over the top foot', bottom: 'over the bottom foot', left: 'along the left edge', right: 'along the right edge' };
+
+/** What a mark on the timing bar is called. */
+export const markName = ({ deg, flips }) => (flips && deg === 360 * flips ? ['', 'Flip', 'Double', 'Triple'][flips] || `${flips} flips` : deg ? String(deg) : 'Land');
 
 /** The same swipe in plain words, for this rider right now. */
 export function howToFlick(id, opts = {}) {
   const t = parseId(id); if (!t) return '';
   if (id === 'air') return 'Tap the board to pop it, then tap again to land. No spin.';
-  const s = strokeFor(id, opts); const turn = t.dir ? turnWord(t.dir, opts) : '';
-  if (!t.flips) return t.cork ? `Swipe ${s.way} between the nose and the middle, hard, so it tips as it turns. Land on ${t.spin}.` : `Swipe ${s.way} across the top of the board. Land on ${t.spin}.`;
-  if (t.spin) return `Swipe ${s.way}, just ${s.side} the middle, so it flips and turns ${turn}. Land on ${t.spin + 360 * t.flips}.`;
-  return `Swipe ${s.way}, straight through the middle. Land after ${['', 'one flip', 'two flips', 'three flips'][t.flips] || `${t.flips} flips`}.`;
+  const s = strokeFor(id, opts); const hard = t.flips > 1 || t.spin + 360 * t.flips > 720 ? ', hard' : '';
+  if (!t.flips) return `Swipe ${s.way} ${t.cork ? 'between the top foot and the nose' : 'across the top end'}${hard}. Tap to land on ${t.spin}.`;
+  if (t.spin) return `Swipe ${s.way} ${OVER_A_FOOT[s.side]}${hard}. Tap to land on ${degreesOf(t)}.`;
+  return `Swipe ${s.way}, right between the feet${hard}. Tap after ${FLIPS[t.flips] || `${t.flips} flips`}.`;
+}
+
+/** What was wrong with a swipe for this trick, or '' when nothing was. */
+export function swipeFault(f, id, opts = {}) {
+  const want = parseId(id); if (!want || id === 'air') return ''; const s = strokeFor(id, opts); const got = parseId(promise(f, opts));
+  if (want.flips && !f.flip) return `That was a spin. Swipe ${want.spin ? 'over a foot' : 'between the feet'} to flip it.`;
+  if (!want.flips && f.flip) return 'That flipped. Swipe across the top end to spin it.';
+  if (want.flips && want.over !== got.over) return `Wrong way over. Swipe ${s.way}.`;
+  if (want.flips && want.spin && !got.spin) return 'No turn in that. Swipe over a foot, not between them.';
+  if (want.flips && !want.spin && got.spin) return 'It turned as well as flipped. Swipe between the feet.';
+  if (want.dir && got.dir && want.dir !== got.dir) return want.flips ? `It turned the wrong way. Swipe ${OVER_A_FOOT[s.side]}.` : `Wrong way round. Swipe ${s.way}.`;
+  if (!want.flips && want.spin >= 360 && want.cork !== !!f.lean) return want.cork ? 'Too flat. Swipe between the foot and the nose.' : 'It tipped into a cork. Swipe right at the end.';
+  return levels(f).some((l) => l.deg === degreesOf(want) && l.t < f.T) ? '' : `Swipe faster, to get it round to ${markName({ deg: degreesOf(want), flips: want.spin ? 0 : want.flips })}.`;
+}
+
+/** What to change next time. jump: what came of the last swipe. */
+export function coachFlick(jump, id, opts = {}) {
+  const want = parseId(id); if (!want) return ''; if (id === 'air') return jump.res.id === 'air' ? 'That is the one.' : 'Tap the board, do not swipe it.';
+  const fault = swipeFault(jump.flight, id, opts); if (fault) return fault;
+  const deg = degreesOf(want); const mark = markName({ deg, flips: want.spin ? 0 : want.flips });
+  if (jump.dropped) return `Tap when the needle is on ${mark}.`;
+  const gap = jump.level.deg - deg; if (gap) return gap > 0 ? `You let it go round too far. Tap on ${mark}.` : `You tapped too soon. Wait for ${mark}.`;
+  return { stomped: 'That is the one.', clean: 'That is the one. Closer to the middle of the mark is a stomp.', sketchy: 'That is the one, only just.' }[jump.landing] || `The swipe was right. Tap closer to ${mark}.`;
 }

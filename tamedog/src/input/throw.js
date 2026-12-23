@@ -25,7 +25,8 @@ export class ThrowInput {
 
   feed(s) { this.detector.push(s); }
 
-  arm({ stance, switched, grabs = true }) { this.stance = stance; this.switched = switched; this.grabs = grabs; this.armed = true; this.detector.enabled = true; }
+  /** storm: 1 on a clear day; below that every landing has to be tidier. */
+  arm({ stance, switched, grabs = true, storm = 1 }) { Object.assign(this, { stance, switched, grabs, storm }); this.armed = true; this.detector.enabled = true; }
   disarm() { this.armed = false; this.detector.enabled = false; }
   /** Let go of the page for good. */
   close() { this.disarm(); this.untrack.forEach((f) => f()); }
@@ -35,7 +36,7 @@ export class ThrowInput {
     this.flying = false;
     const opts = { stance: this.stance, switched: this.switched };
     const res = classify(r.path, opts);
-    this.cur = { path: r.path, res, opts, at: performance.now(), dropped: false, ...gradeLanding(res) };
+    this.cur = { path: r.path, res, opts, at: performance.now(), dropped: false, ...gradeLanding(res, this.storm) };
     this.on.land?.(this.cur);
   }
 
