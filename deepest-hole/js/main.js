@@ -249,7 +249,8 @@
     try { Object.assign(app.set, JSON.parse(disk.get(SETTINGS) || '{}')); } catch (e) { /* defaults are fine */ }
     const saved = hot && hot.save ? hot.save : disk.get(SAVE);
     if (saved) try { app.game.load(typeof saved === 'string' ? JSON.parse(saved) : saved); } catch (e) { app.game = new DH.Game(); disk.set(SAVE + '-unread', typeof saved === 'string' ? saved : JSON.stringify(saved)); }
-    app.apply(); size(); new ResizeObserver(size).observe(root); calm.addEventListener('change', app.apply);
+    app.apply(); size(); new ResizeObserver(size).observe(root); root.addEventListener('scroll', () => { root.scrollTop = root.scrollLeft = 0; }); // older phones, where clip is unknown
+    calm.addEventListener('change', app.apply);
     if (hot && hot.scene === 'home' && app.game.stats.trips) arrive(); else toTitle();
     last = performance.now(); requestAnimationFrame(frame); linkCloud();
     if (document.fonts && document.fonts.load) Promise.all([document.fonts.load('40px "Dela Gothic One"'), document.fonts.load('800 20px Rubik')]).then(() => { view.yardCv = null; view.rooms.clear(); }).catch(() => {});

@@ -82,3 +82,8 @@ test('both endings, then a new hole', { skip }, async () => {
     await p.click('#b-dive'); await p.waitForFunction(() => DHapp.scene === 'dive'); assert.deepEqual(p.errs, []); await p.context().close();
   }));
 });
+
+test('nothing can scroll the game off the screen', { skip }, async () => {
+  for (const old of [false, true]) { const p = await open({ h: 664 }); if (old) await S(p, () => { document.getElementById('app').style.overflow = 'hidden'; });
+    await S(p, () => { document.getElementById('app').scrollTop = 400; document.getElementById('b-dive').scrollIntoView(); }); await p.waitForTimeout(200); assert.equal(await S(p, () => document.getElementById('app').scrollTop + scrollY), 0); await p.context().close(); }
+});

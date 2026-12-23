@@ -15,7 +15,12 @@ Open `index.html` in a browser. There is no build step and nothing to install.
 | `js/title.js`, `js/art.js` | The title picture, icons, relics and neighbours |
 | `js/audio.js` | All sounds and music, made on the fly |
 | `js/ui.js` | Gauges, garden panel, dialogs, story captions |
+| `js/install.js`, `sw.js`, `manifest.json` | Installing it as an app and playing offline |
 | `js/main.js` | The loop, controls, saving, intro and endings |
+
+## As an app
+
+Served over HTTPS, the game installs from the browser (Settings, "Install the game") and then works offline. `sw.js` keeps a copy of every file listed in it, so **add new files to that list**. A change shows on the second load after it goes live: the first load fetches it in the background. While developing, tick "Bypass for network" in the browser's service worker tools.
 
 ## Tests
 
