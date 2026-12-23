@@ -17,7 +17,8 @@ export class Sound {
   #build(ctx) {
     this.ctx = ctx;
     this.out = ctx.createGain(); this.out.gain.value = this.level;
-    const c = ctx.createDynamicsCompressor(); c.threshold.value = -14; c.ratio.value = 5; c.attack.value = 0.002; c.release.value = 0.14;
+    // Rounds off peaks when sounds pile up. A compressor flattened every thump.
+    const c = ctx.createWaveShaper(); c.curve = Float32Array.from({ length: 1025 }, (_, i) => { const x = i / 512 - 1; return Math.abs(x) < 0.55 ? x : Math.sign(x) * (0.55 + 0.40 * Math.tanh((Math.abs(x) - 0.55) / 0.40)); });
     this.out.connect(c); c.connect(ctx.destination);
     const n = ctx.sampleRate * 2; this.noiseBuf = ctx.createBuffer(1, n, ctx.sampleRate); const d = this.noiseBuf.getChannelData(0);
     let s = 22222; for (let i = 0; i < n; i++) { s = (s * 16807) % 2147483647; d[i] = (s / 2147483647) * 2 - 1; }
@@ -45,7 +46,7 @@ export class Sound {
     o.start(t); o.stop(t + dur + 0.03);
   }
 
-  #crunch(t, n, gain) { for (let i = 0; i < n; i++) { const k = i / n; this.#noise(t + k * 0.12 + ((i * 37) % 11) * 0.0011, { dur: 0.028 + ((i * 13) % 7) * 0.004, f: 1500 + ((i * 53) % 9) * 420, q: 1.4, gain: gain * (1 - k * 0.7) }); } }
+  #crunch(t, n, gain) { for (let i = 0; i < n; i++) { const k = i / n; this.#noise(t + k * 0.12 + ((i * 37) % 11) * 0.0011, { dur: 0.028 + ((i * 13) % 7) * 0.004, f: 1500 + ((i * 53) % 9) * 420, q: 1.4, gain: 2.1 * gain * (1 - k * 0.7) }); } }
 
   #bell(t, f, gain, dur = 0.5) { this.#tone(t, { f, dur, type: 'square', gain: gain * 0.5, lp: 3200, echo: 0.5 }); this.#tone(t, { f: f * 1.482, dur: dur * 0.8, type: 'square', gain: gain * 0.42, lp: 4200, echo: 0.5 }); this.#noise(t, { dur: 0.02, f: 5200, q: 0.6, gain: gain * 0.5 }); }
 
@@ -55,21 +56,21 @@ export class Sound {
     switch (name) {
       case 'tap': this.#tone(t, { f: 420, f1: 250, dur: 0.05, type: 'triangle', gain: 0.22 }); this.#noise(t, { dur: 0.018, f: 3000, gain: 0.12 }); break;
       case 'back': this.#tone(t, { f: 300, f1: 190, dur: 0.06, type: 'triangle', gain: 0.2 }); break;
-      case 'grip': this.#noise(t, { dur: 0.05, f: 900, gain: 0.12 }); break;
-      case 'launch': this.#noise(t, { dur: 0.42, type: 'bandpass', f: 380, f1: 2100 + 900 * v, q: 0.9, gain: 0.30, a: 0.05, echo: 0.3 }); this.#tone(t, { f: 150, f1: 80, dur: 0.10, gain: 0.35 }); this.#crunch(t, 5, 0.10); break;
-      case 'spin': this.#noise(t, { dur: 0.09, f: 700 + 500 * v, f1: 1500 + 700 * v, q: 1.6, gain: 0.07, a: 0.03 }); break;
+      case 'grip': this.#noise(t, { dur: 0.07, f: 900, gain: 0.42 }); break;
+      case 'launch': this.#noise(t, { dur: 0.42, type: 'bandpass', f: 380, f1: 2100 + 900 * v, q: 0.9, gain: 0.55, a: 0.05, echo: 0.3 }); this.#tone(t, { f: 150, f1: 80, dur: 0.10, gain: 0.35 }); this.#crunch(t, 5, 0.10); break;
+      case 'spin': this.#noise(t, { dur: 0.09, f: 700 + 500 * v, f1: 1500 + 700 * v, q: 1.6, gain: 0.30, a: 0.03 }); break;
       // One frame of a camera on motor drive.
-      case 'shutter': this.#noise(t, { dur: 0.016, type: 'highpass', f: 3600, gain: 0.26 }); this.#tone(t, { f: 1900, f1: 900, dur: 0.012, type: 'square', gain: 0.05 }); this.#noise(t + 0.034, { dur: 0.022, type: 'highpass', f: 2300, gain: 0.17 }); break;
+      case 'shutter': this.#noise(t, { dur: 0.016, type: 'highpass', f: 3600, gain: 0.42 }); this.#tone(t, { f: 1900, f1: 900, dur: 0.012, type: 'square', gain: 0.05 }); this.#noise(t + 0.034, { dur: 0.022, type: 'highpass', f: 2300, gain: 0.28 }); break;
       case 'stomp': this.#tone(t, { f: 145, f1: 42, dur: 0.24, gain: 0.85 }); this.#noise(t, { dur: 0.05, type: 'lowpass', f: 900, gain: 0.5 }); this.#crunch(t + 0.012, 13, 0.20); break;
       case 'clean': this.#tone(t, { f: 130, f1: 48, dur: 0.17, gain: 0.6 }); this.#crunch(t + 0.01, 10, 0.17); break;
-      case 'sketchy': this.#tone(t, { f: 120, f1: 60, dur: 0.12, gain: 0.45 }); for (let i = 0; i < 4; i++) this.#noise(t + 0.05 + i * 0.075, { dur: 0.075, f: 1300 - i * 170, q: 2.2, gain: 0.22 - i * 0.04 }); break;
-      case 'bail': for (const [d, f, g] of [[0, 130, 0.8], [0.17, 105, 0.6], [0.31, 118, 0.42], [0.42, 92, 0.3]]) { this.#tone(t + d, { f, f1: f * 0.4, dur: 0.16, gain: g }); this.#crunch(t + d, 7, 0.17 * (0.4 + g)); } this.#noise(t + 0.5, { dur: 0.7, f: 1700, f1: 500, q: 0.7, gain: 0.15, a: 0.05 }); break;
+      case 'sketchy': this.#tone(t, { f: 120, f1: 60, dur: 0.12, gain: 0.45 }); for (let i = 0; i < 4; i++) this.#noise(t + 0.05 + i * 0.075, { dur: 0.075, f: 1300 - i * 170, q: 2.2, gain: 0.5 - i * 0.09 }); break;
+      case 'bail': for (const [d, f, g] of [[0, 130, 0.8], [0.17, 105, 0.6], [0.31, 118, 0.42], [0.42, 92, 0.3]]) { this.#tone(t + d, { f, f1: f * 0.4, dur: 0.16, gain: g }); this.#crunch(t + d, 7, 0.17 * (0.4 + g)); } this.#noise(t + 0.5, { dur: 0.7, f: 1700, f1: 500, q: 0.7, gain: 0.42, a: 0.05 }); break;
       case 'cowbell': this.#bell(t, 562, 0.34); break;
       case 'cowbells': [0, 0.13, 0.26, 0.36, 0.46].forEach((d, i) => this.#bell(t + d, i % 2 ? 562 : 610, 0.30 - i * 0.02, 0.32)); break;
       case 'new': [784, 988, 1319].forEach((f, i) => { this.#tone(t + i * 0.07, { f, dur: 0.5, gain: 0.16, echo: 0.6 }); this.#tone(t + i * 0.07, { f: f * 2.76, dur: 0.16, gain: 0.05 }); }); break;
       case 'slam': this.#tone(t, { f: 95, f1: 46, dur: 0.13, gain: 0.6 }); this.#noise(t, { dur: 0.03, type: 'lowpass', f: 2600, gain: 0.32 }); break;
       case 'stamp': this.#noise(t, { dur: 0.04, type: 'lowpass', f: 1700, gain: 0.6 }); this.#tone(t, { f: 210, f1: 90, dur: 0.06, gain: 0.5 }); break;
-      case 'count': this.#tone(t, { f: 900 + 500 * v, dur: 0.03, type: 'triangle', gain: 0.09 }); break;
+      case 'count': this.#tone(t, { f: 900 + 500 * v, dur: 0.035, type: 'triangle', gain: 0.17 }); break;
       case 'flakes': [1568, 1976, 2349, 3136].forEach((f, i) => this.#tone(t + i * 0.05, { f, dur: 0.35, gain: 0.09, echo: 0.6 })); break;
       case 'punch': this.#noise(t, { dur: 0.018, type: 'highpass', f: 1800, gain: 0.5 }); this.#tone(t, { f: 320, f1: 140, dur: 0.05, type: 'triangle', gain: 0.5 }); this.#noise(t + 0.07, { dur: 0.03, type: 'highpass', f: 2600, gain: 0.2 }); break;
       case 'buy': this.play('stamp'); this.#bell(t + 0.1, 660, 0.22, 0.4); break;
@@ -91,7 +92,7 @@ export class Sound {
       const s = c.createBufferSource(); s.buffer = this.noiseBuf; s.loop = true; s.playbackRate.value = 0.6; const b = c.createBiquadFilter(); b.type = 'bandpass'; b.frequency.value = f; b.Q.value = q; const a = c.createGain(); a.gain.value = v;
       const o = c.createOscillator(); o.frequency.value = r; const m = c.createGain(); m.gain.value = f * 0.4; o.connect(m); m.connect(b.frequency); s.connect(b); b.connect(a); a.connect(g); s.start(); o.start(); srcs.push(s, o);
     }
-    g.gain.setTargetAtTime(0.055, c.currentTime, 1.2);
+    g.gain.setTargetAtTime(0.11, c.currentTime, 1.2);
     this.air = { g, s: srcs };
   }
 }

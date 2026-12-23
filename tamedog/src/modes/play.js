@@ -42,21 +42,29 @@ class Controller {
     this.el = h('div.screen.pass-through.play', this.surface, this.layer, this.ask, this.hud);
     this.#buildHud();
 
-    const on = { touch: () => { this.#showOff(null); app.stage.nudge(-0.5); app.sound.play('grip'); }, drag: (p) => this.#trace(p), weak: () => { this.#trace(null); this.#hint('Swipe harder, right across the board.'); }, launch: (f) => this.#launch(f), land: (j) => this.#land(j), hand: () => this.#hint('That one never left your hand. Let go of it!'), regrip: () => this.#setSwitch(!this.switched) };
-    if (this.control === 'throw') { this.input = new ThrowInput({ motion: app.motion, rig: app.rig, on }); app.motion.onSample = (s) => { this.input.feed(s); this.#sway(s); }; } else this.input = new FlickInput({ rig: app.rig, surface: this.surface, on });
+    const on = { touch: () => { this.#showOff(null); app.stage.nudge(-0.5); app.sound.play('grip'); }, drag: (p) => this.#trace(p), weak: () => { this.#trace(null); this.#hint('Swipe harder, right across the board.'); }, launch: (f) => this.#launch(f), land: (j) => this.#land(j), hand: () => this.#hint('That one never left your hand. Let go of it!'), regrip: () => app.turnRound(!app.rig.flip) };
+    if (this.control === 'throw') this.input = new ThrowInput({ rig: app.rig, on }); else this.input = new FlickInput({ rig: app.rig, surface: this.surface, on });
     this.surface.addEventListener('pointerdown', () => { if (this.phase === 'shown' && performance.now() - this.shownAt > 380) this.#advance(); });
     this.surface.addEventListener('keydown', (e) => { if (this.phase === 'shown' && (e.key === ' ' || e.key === 'Enter') && performance.now() - this.shownAt > 380) { e.preventDefault(); this.#advance(); } });
   }
 
   // ---- screen life -------------------------------------------------------
 
-  enter() { this.app.quietAir = false; this.app.keepAwake(true); this.app.rig.setLocked(this.control === 'throw'); this.stance = this.#stance(); this.#next(); }
+  enter() { this.app.quietAir = false; this.app.keepAwake(true); this.app.rig.setLocked(this.control === 'throw'); if (this.control === 'throw') this.switched = this.app.rig.flip; this.stance = this.#stance(); this.#next(); }
 
   leave() {
-    this.alive = false; this.timers.forEach(clearTimeout); this.input.disarm(); this.input.keys && (window.removeEventListener('keydown', this.input.keys), window.removeEventListener('keyup', this.input.keys));
-    if (this.control === 'throw') this.app.motion.onSample = () => {};
+    this.alive = false; this.timers.forEach(clearTimeout); this.input.close();
     this.app.rig.setLocked(false); this.app.theme();
   }
+
+  /** Motion samples, while throwing. */
+  sample(s) { if (this.control !== 'throw') return; this.input.feed(s); this.#sway(s); }
+
+  /** In the middle of a throw: do not judge which way up the phone is. */
+  busy() { return this.control === 'throw' && this.input.detector.state !== 'held'; }
+
+  /** The phone has been turned round in the player's hand. */
+  turned(on) { if (this.control === 'throw') this.#setSwitch(on); }
 
   pause() { if (this.phase === 'air' && this.control === 'flick') { this.input.disarm(); this.#ready(); } }
 
@@ -113,7 +121,7 @@ class Controller {
     app.stage.setStance(this.stance);
     if (this.game) app.wear(this.game.player.board || app.d.board);
     this.el.classList.remove('on-sky', 'on-dog'); this.el.classList.add('deck');
-    this.#applySwitch(); app.stage.deck();
+    app.stage.switched = this.switched; app.stage.deck();
     const want = this.#want(); const o = { stance: this.stance, switched: this.switched };
     this.ask.replaceChildren(...[this.#askLine(want)].filter(Boolean));
     const [title, line] = this.#words(want, o);
@@ -170,12 +178,10 @@ class Controller {
     const label = this.switched ? 'Switch' : this.stance === 'goofy' ? 'Goofy' : 'Regular';
     if (this.control !== 'throw') return h('div.stance-chip', { title: 'Riding tail first' }, label);
     const b = h(`button.stance-chip.hit${this.switched ? '' : '.off'}`, { 'aria-label': `Riding ${label}. Tap to change.` }, label);
-    b.addEventListener('click', () => { if (this.phase === 'ready') this.#setSwitch(!this.switched); }); return b;
+    b.addEventListener('click', () => { if (this.phase === 'ready') this.app.turnRound(!this.app.rig.flip); }); return b;
   }
 
-  #setSwitch(on) { this.switched = on; if (this.phase === 'ready') this.#ready(); }
-
-  #applySwitch() { this.app.stage.switched = this.switched; if (this.control === 'throw') this.app.rig.setFlip(this.switched); }
+  #setSwitch(on) { this.switched = on; this.input.switched = on; if (this.phase === 'ready') this.#ready(); }
 
   // Names of the grab spots, at the edges of the glass.
   #zones() {
@@ -232,6 +238,8 @@ class Controller {
   #land(jump) {
     const { app } = this; this.phase = 'poster'; this.jump = jump; this.timers.forEach(clearTimeout); this.timers.clear();
     app.haptics.play('tap');
+    // The phone itself has turned round: keep the poster the right way up for the player.
+    if (this.control === 'throw') { this.switched = jump.res.endsSwitched; app.turnRound(this.switched); }
     this.#showPoster(this.#lines(this.input.settle(jump)), jump.path, { bail: !!jump.bail, switched: jump.opts.switched });
     this.after(REPLAY * 1000, () => { const done = this.input.settle(jump); this.#reveal({ id: jump.res.id, landing: done.landing, bail: done.bail || null, grab: done.grab, switched: jump.opts.switched, res: jump.res }); });
   }
@@ -270,20 +278,17 @@ class Controller {
     c.el.classList.add('go');
     const t = parseId(j.id) || {}; const isDog = this.game?.player.dog;
     const log = isDog ? {} : app.store.log(j, { rotation: (t.spin || 0) + 360 * (t.flips || 0), flips: t.flips || 0 });
-    if (this.control === 'throw' && j.res && !isDog) this.switched = j.res.endsSwitched; else if (!isDog) this.switched = j.bail ? false : j.res.endsSwitched;
+    if (this.control === 'flick' && !isDog) this.switched = j.bail ? false : j.res.endsSwitched;
     const out = this.run ? this.#scoreRun(j, log) : this.game ? this.#scoreSnow(j) : this.#scoreFree(j, log);
     c.extra = h('div.after', out.nodes); c.el.append(c.extra);
     if (out.stamp) this.#stamp(...out.stamp);
     if (log.fresh && inBook(j.id)) { app.sound.play('new'); app.store.earn(25); app.store.save(); if (out.stamp?.[0] !== 'New trick') this.#stamp('New trick', 'gold', 1); }
     if (!isDog) app.event({ type: 'jump', jump: { ...j, shut: out.shut }, fresh: log.fresh && inBook(j.id), flowNext: this.run?.flow });
     this.phase = 'shown'; this.shownAt = performance.now(); this.over = out.over;
-    if (!out.over && this.control === 'throw' && !(this.game && (this.game.player.dog || this.handoff))) { this.#applySwitchLater(); const want = this.#want(); this.input.arm({ stance: this.#stance(), switched: this.switched, grabs: app.d.grabs, aim: want && parseId(want) }); } else this.input.disarm();
+    if (!out.over && this.control === 'throw' && !(this.game && (this.game.player.dog || this.handoff))) { const want = this.#want(); this.input.arm({ stance: this.#stance(), switched: this.switched, grabs: app.d.grabs, aim: want && parseId(want) }); } else this.input.disarm();
     if (this.control === 'flick') this.after(900, () => { if (this.phase === 'shown') this.layer.append(h('div.hintline', out.over ? 'Tap for the results' : 'Tap to ride on')); });
     this.after(out.hold || (this.control === 'flick' ? 5200 : 3600), () => { if (this.phase === 'shown') this.#advance(); });
   }
-
-  // Turn the picture for the new stance only once the poster has been read.
-  #applySwitchLater() { this.input.detector.lastCatch = -10; }
 
   #advance() { this.timers.forEach(clearTimeout); this.timers.clear(); if (this.over) return this.#finish(); return this.#next(); }
 
@@ -322,20 +327,20 @@ class Controller {
     const T = trickName(j.id);
     const text = { set: `${other} ${other === 'You' ? 'have' : 'has'} to match it.`, 'missed-set': `No trick set. ${other === 'You' ? 'Your' : `${other}'s`} turn to set.`, 'too-easy': 'A straight air does not count here.', used: `${T} has been done. Pick a new one next time.`, matched: `Matched. ${g.players[g.setter].name === 'You' ? 'You set' : `${g.players[g.setter].name} sets`} the next one.`, letter: `${name} ${name === 'You' ? 'take' : 'takes'} ${o.letter === 'S' || o.letter === 'N' ? 'an' : 'a'} ${o.letter}.` }[o.kind];
     if (o.kind === 'letter') { this.app.sound.play('letter'); } else if (o.kind === 'matched' || o.kind === 'set') this.after(150, () => this.app.sound.play('cowbell'));
-    this.#paintHud(); this.handoff = g.turn !== me; if (g.turn !== me) this.switched = false;
+    this.#paintHud(); this.handoff = g.turn !== me; if (g.turn !== me && this.control === 'flick') this.switched = false;
     const nodes = [h('p.note', text)];
     if (dogI >= 0) { this.after(650, () => this.card?.extra.append(h('div', { style: { display: 'flex', gap: '12px', alignItems: 'center', marginTop: '10px' } }, raw(dogHeadSVG({ mood: o.kind === 'letter' ? (me === dogI ? 'wince' : 'stoked') : o.kind === 'missed-set' && me === dogI ? 'wince' : 'still' }).replace('<svg', '<svg width="58"')), h('div.bubble.left', { style: { position: 'relative', fontSize: '15.5px' } }, dogLine(o, dogI))))); }
     return { nodes, stamp: o.kind === 'letter' ? [o.letter] : o.kind === 'matched' ? ['Matched', 'ink'] : o.kind === 'set' ? ['Set', 'ink'] : null, over: o.over, hold: isDog ? 3600 : 0 };
   }
 
   #handOver() {
-    const g = this.game; this.phase = 'wait'; this.handoff = false; this.input.disarm(); this.el.classList.remove('on-sky'); this.el.classList.add('deck'); this.stance = this.#stance(); this.app.stage.setStance(this.stance); this.app.wear(g.player.board || this.app.d.board); this.#applySwitch(); this.app.stage.deck(); this.card = null; this.prompt = null; this.ask.replaceChildren(); this.#paintHud();
+    const g = this.game; this.phase = 'wait'; this.handoff = false; this.input.disarm(); this.el.classList.remove('on-sky'); this.el.classList.add('deck'); this.stance = this.#stance(); this.app.stage.setStance(this.stance); this.app.wear(g.player.board || this.app.d.board); this.app.stage.switched = this.switched; this.app.stage.deck(); this.card = null; this.prompt = null; this.ask.replaceChildren(); this.#paintHud();
     const go = h('button.btn.red.hit', { onclick: () => this.#ready() }, `I am ${g.player.name}`);
     this.layer.replaceChildren(h('div.card.mid.hit', h('h2', `Pass it to ${g.player.name}`), h('p', g.phase === 'match' ? `Match the ${trickName(g.target.id)} or take a letter.` : 'Set any trick you like.'), h('div.stack', go))); go.focus({ preventScroll: true });
   }
 
   #dogTurn() {
-    const { app } = this; const g = this.game; this.phase = 'dog'; this.input.disarm(); this.handoff = false; this.switched = false; this.#applySwitch(); this.#paintHud();
+    const { app } = this; const g = this.game; this.phase = 'dog'; this.input.disarm(); this.handoff = false; if (this.control === 'flick') this.switched = false; app.stage.switched = false; this.#paintHud();
     const j = dogThrow(g, this.level); const t = parseId(j.id); const o = { stance: 'regular' };
     let path = idealPath(t, { ...o, steps: 140 }); if (j.bail) path = path.slice(0, Math.round(path.length * (j.bail === 'scorpion' && t.flips ? 0.60 : 0.86)));
     path = withRates(path, 0.9); app.stage.setStance('regular'); app.wear('bernard'); this.el.classList.add('on-dog');

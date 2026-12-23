@@ -102,6 +102,8 @@ export class FlickInput {
 
   arm({ stance, switched, grabs = true, aim = null }) { this.stance = stance; this.switched = switched; this.grabs = grabs; this.aim = aim; this.state = 'ready'; this.points = null; this.flight = null; this.hold = null; }
   disarm() { this.state = 'off'; this.points = null; this.flight = null; }
+  /** Let go of the page for good. */
+  close() { this.disarm(); window.removeEventListener('keydown', this.keys); window.removeEventListener('keyup', this.keys); }
 
   /** Shorter side of the playing area: swipes are measured against it. */
   get size() { return Math.min(this.rig.w, this.rig.h * 0.62); }

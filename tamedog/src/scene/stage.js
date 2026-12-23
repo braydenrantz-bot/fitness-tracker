@@ -45,19 +45,23 @@ export function turning(path) {
 }
 
 export class Stage {
-  static async create(canvas, { base = '', low = false } = {}) {
-    const [peak, wood] = await Promise.all([loadInkMap(`${base}assets/art/massif.webp`), loadInkMap(`${base}assets/art/forest.webp`)]);
-    return new Stage(canvas, { peak, wood }, { low });
+  /** ready: wait for this too before painting (fonts, for the graphics that have lettering). */
+  static async create(canvas, { base = '', ready = null, ...look } = {}) {
+    const [peak, wood] = await Promise.all([loadInkMap(`${base}assets/art/massif.webp`), loadInkMap(`${base}assets/art/forest.webp`), ready]);
+    const s = new Stage(canvas, { peak, wood }, look);
+    // Build every shader now, not in the middle of the first jump.
+    await Promise.race([s.renderer.compileAsync(s.scene, s.camera), new Promise((r) => setTimeout(r, 5000))]).catch(() => {});
+    return s;
   }
 
-  constructor(canvas, maps, { low = false } = {}) {
+  constructor(canvas, maps, { low = false, sky = 'bluebird', board = 'house', stance = 'regular', wear } = {}) {
     const r = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     r.outputColorSpace = SRGBColorSpace;
     r.toneMapping = NoToneMapping;
     this.renderer = r;
     this.low = low;
     this.camera = new PerspectiveCamera(40, 1, 0.05, 900);
-    this.world = new World(r, maps);
+    this.world = new World(r, maps, sky);
     this.scene = this.world.scene;
     this.board = new Board(null);
     this.scene.add(this.board);
@@ -75,8 +79,9 @@ export class Stage {
     this.frame = { x: 0, y: 0, w: 1, h: 1 };
     this.shot = 'home'; this.t = 0;
     this.switched = false;
-    this.setDesign('house');
-    this.setSky('bluebird');
+    this.setDesign(board, wear ? { wear } : {});
+    if (stance !== 'regular') this.setStance(stance);
+    this.setSky(sky);
     this.resize(window.innerWidth, window.innerHeight);
   }
 
@@ -97,8 +102,7 @@ export class Stage {
 
   setSky(id) {
     if (this.skyId === id) return;
-    this.skyId = id;
-    this.world.setSky(id);
+    this.world.setSky(id); this.skyId = id = this.world.skyId;
     this.#paintWord();
     this.trail.material.color.set(this.palette.paper);
   }

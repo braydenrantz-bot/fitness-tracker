@@ -7,6 +7,9 @@ import { designById } from './scene/designs.js';
 import { SKIES } from './scene/world.js';
 import { coarse } from './platform/rig.js';
 
+/** How battered a board looks. Only the cracked one keeps count. */
+export const wearOf = (id, d) => (id === 'cracked' ? { wear: d.stats.bails > 100 ? 3 : d.stats.bails > 50 ? 2 : 1 } : {});
+
 export class App {
   constructor({ rig, stage, store, sound, haptics, motion, ui, host = {} }) {
     Object.assign(this, { rig, stage, store, sound, haptics, motion, ui, host });
@@ -14,6 +17,7 @@ export class App {
     ui.append(this.toasts);
     this.screen = null; this.busy = false;
     store.on(() => this.sync());
+    motion.onSample = (s) => { this.#keepUpright(s); this.screen?.sample?.(s); };
     this.sync(); this.theme();
     // First touch wakes the sound; every button ticks.
     window.addEventListener('pointerdown', () => { this.sound.wake(); this.sound.wind(this.store.data.sound && !this.quietAir); }, { capture: true });
@@ -39,7 +43,7 @@ export class App {
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', p.sky[0]);
   }
 
-  wear(id) { const b = this.d.stats.bails; this.stage.setDesign(designById(id).id, id === 'cracked' ? { wear: b > 100 ? 3 : b > 50 ? 2 : 1 } : {}); }
+  wear(id) { this.stage.setDesign(designById(id).id, wearOf(id, this.d)); }
 
   // ---- screens -----------------------------------------------------------
 
@@ -48,7 +52,8 @@ export class App {
     const old = this.screen;
     old?.leave?.(); old?.el.remove();
     this.quietAir = false; this.keepAwake(false);
-    this.rig.setFlip(false); this.stage.switched = false; this.stage.hidden = false;
+    if (this.control !== 'throw' || this.motion.status !== 'live') this.rig.setFlip(false);
+    this.stage.switched = false; this.stage.hidden = false;
     this.screen = null;
     const s = make(this, ...args);
     this.screen = s;
@@ -59,10 +64,26 @@ export class App {
     return s;
   }
 
+  /**
+   * A thrown half turn leaves the phone back to front in the player's hand, so
+   * the picture turns round with it. Nobody reads a screen that tilts away from
+   * them, so a lasting tilt tells us if we ever have it the wrong way up.
+   */
+  turnRound(on) { this.wrong = 0; if (on === this.rig.flip) return; this.rig.setFlip(on); this.screen?.turned?.(on); }
+
+  #keepUpright(s) {
+    const dt = Math.min(0.05, Math.max(0, s.t - (this.sampleT || s.t))); this.sampleT = s.t;
+    if (this.control !== 'throw' || this.screen?.busy?.()) { this.wrong = 0; return; }
+    const g = Math.hypot(...s.a); const calm = Math.abs(g - 9.81) < 1.6 && Math.hypot(...s.w) < 1.5 && s.a[2] > 1;
+    const lean = (s.a[1] / (g || 1)) * (this.rig.flip ? -1 : 1);
+    this.wrong = calm && lean < -0.2 ? (this.wrong || 0) + dt : 0;
+    if (this.wrong > 0.7) this.turnRound(!this.rig.flip);
+  }
+
   /** Start a mode. iPhones only hand over the sensors from a tap, so ask here. */
   async play(opts) {
     if (this.control === 'throw' && this.motion.status !== 'live') {
-      if (this.starting) return; this.starting = true;
+      if (this.starting) return; this.starting = true; // the question may sit there for a while
       const ok = await this.motion.start(); this.starting = false;
       if (!ok) this.toast('No motion sensor, so you are flicking for now.', 'dials');
     }

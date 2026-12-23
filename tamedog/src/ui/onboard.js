@@ -19,7 +19,7 @@ const RULES = [
 
 export function Onboard(app, { from = null, step = null } = {}) {
   const card = h('div.card'); const el = h('div.screen', card);
-  const canThrow = app.touch && app.motion.mayExist; let ball = null; let still = 0; let gone = false;
+  const canThrow = app.touch && app.motion.mayExist; let ball = null; let still = 0; let gone = false; let feel = null;
   const again = from === 'settings';
   const order = canThrow ? ['hello', 'safety', 'stance'] : ['hello', 'stance'];
   const dots = (name) => h('div.steps', { 'aria-hidden': 'true' }, order.map((s) => h(order.indexOf(s) <= order.indexOf(name) ? 'i.on' : 'i')));
@@ -56,7 +56,7 @@ export function Onboard(app, { from = null, step = null } = {}) {
     level() {
       ball = h('i'); const ring = h('div.level', ball); const msg = h('p', { style: { textAlign: 'center' }, role: 'status' }, 'Hold it flat in your hand, screen up.'); still = 0;
       put(title('Hold it like a tray'), h('p', 'Every throw starts and ends like this, with the top of the phone pointing away from you.'), ring, msg, h('button.btn.quiet', { style: { width: '100%' }, onclick: () => { app.motion.frame.confirmFaceUp(app.motion.lastRaw?.a); steps.first(); } }, 'It is flat already'));
-      app.motion.onSample = (s) => {
+      feel = (s) => {
         if (!ball || gone) return; const g = Math.hypot(...s.a) || 1; const x = s.a[0] / g; const y = s.a[1] / g; const flat = Math.abs(s.a[2] / g) > 0.965 && Math.abs(g - 9.81) < 1.6; const clampR = (v) => Math.max(-44, Math.min(44, v * 120));
         ball.style.transform = `translate(${clampR(x)}px,${clampR(-y)}px)`; ring.classList.toggle('ok', flat); still = flat ? still + 1 : 0;
         if (still > 45) { app.motion.frame.confirmFaceUp(s.a); ball = null; app.haptics.play('clean'); app.sound.play('cowbell'); steps.first(); }
@@ -64,7 +64,7 @@ export function Onboard(app, { from = null, step = null } = {}) {
     },
 
     first() {
-      ball = null; app.motion.onSample = () => {};
+      ball = null; feel = null;
       const was = app.d.ready; app.store.set({ ready: true }); app.d.seen.step = null; app.store.save();
       if (again && was) return app.show(Settings);
       return app.play({ mode: 'free', lesson: { next: () => app.show(Home, { hello: true }) } });
@@ -81,5 +81,5 @@ export function Onboard(app, { from = null, step = null } = {}) {
   }
 
   const layout = () => { const { rig, stage } = app; const wide = rig.el.dataset.shape === 'wide'; stage.wordAt = wide ? 0.21 : 0.24; stage.setFrame(wide ? { x: rig.w * 0.36, y: 0, w: rig.w * 0.64, h: rig.h * 0.96 } : { x: 0, y: 0, w: rig.w, h: Math.max(190, card.offsetTop + 34) }); };
-  return { el, enter() { app.stage.home(); steps[(canThrow || step !== 'safety') && step ? step : again && canThrow ? 'safety' : 'hello'](); }, leave() { gone = true; app.motion.onSample = () => {}; }, layout };
+  return { el, enter() { app.stage.home(); steps[(canThrow || step !== 'safety') && step ? step : again && canThrow ? 'safety' : 'hello'](); }, leave() { gone = true; }, sample(s) { feel?.(s); }, layout };
 }

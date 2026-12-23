@@ -97,29 +97,32 @@ export class MotionSource {
     return typeof this.win.DeviceMotionEvent !== 'undefined';
   }
 
-  /** Must run inside a tap: iOS only shows its question then. */
-  async start() {
+  /**
+   * Turn the sensors on. Must run inside a tap, because browsers only show their
+   * question then. With `quiet` nothing is asked: we just listen for a moment,
+   * which is enough where the sensors are already allowed.
+   */
+  async start({ quiet = false } = {}) {
     if (this.status === 'live') return true;
     if (!this.mayExist) return this.#set('none');
     this.#set('asking');
-    // Some hosts keep sensors behind a permission of their own; this may reload the page.
-    if (this.host) { try { await this.host(); } catch { /* fall through and try anyway */ } }
-    const D = this.win.DeviceMotionEvent;
-    if (typeof D.requestPermission === 'function') {
-      let answer = 'denied';
-      try { answer = await D.requestPermission(); } catch { answer = 'denied'; }
-      if (answer !== 'granted') return this.#set('denied');
-    }
     this.win.removeEventListener('devicemotion', this.handler);
     this.count = 0;
     this.win.addEventListener('devicemotion', this.handler);
+    if (!quiet) {
+      // Some hosts keep sensors behind a permission of their own; this may reload the page.
+      if (this.host) { try { await this.host(); } catch { /* fall through and try anyway */ } }
+      const D = this.win.DeviceMotionEvent;
+      if (typeof D.requestPermission === 'function') {
+        let answer = 'denied';
+        try { answer = await D.requestPermission(); } catch { answer = 'denied'; }
+        if (answer !== 'granted' && this.count < 3) return this.#set('denied');
+      }
+    }
     // Laptops have the API and no sensor: silence means there is none.
     for (let i = 0; i < 15 && this.count < 3; i++) await new Promise((r) => this.win.setTimeout(r, 100));
-    if (this.count < 3) {
-      this.win.removeEventListener('devicemotion', this.handler);
-      return this.#set('none');
-    }
-    return this.#set('live');
+    // Keep listening either way: a phone that was too busy to answer may still turn up.
+    return this.#set(this.count >= 3 ? 'live' : quiet ? 'idle' : 'none');
   }
 
   stop() {
@@ -132,6 +135,7 @@ export class MotionSource {
     if (!s) return;
     this.count++;
     this.lastRaw = s;
+    if (this.count >= 3 && (this.status === 'none' || this.status === 'idle')) this.#set('live');
     this.onSample(s);
   }
 

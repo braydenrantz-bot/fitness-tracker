@@ -3,10 +3,10 @@
 // a handful of flat inks per sky, like a ski poster; only the board is lit.
 
 import {
-  BackSide, BufferGeometry, Color, CylinderGeometry, DataTexture, DirectionalLight, DoubleSide, Float32BufferAttribute,
+  BackSide, BufferGeometry, Color, CylinderGeometry, DirectionalLight, DoubleSide, Float32BufferAttribute,
   Group, HemisphereLight, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial,
-  MirroredRepeatWrapping, PlaneGeometry, PMREMGenerator, Points, RGBAFormat, Scene, ShaderMaterial, SphereGeometry,
-  Vector3, BoxGeometry, Object3D, NoColorSpace, UnsignedByteType,
+  MirroredRepeatWrapping, OrthographicCamera, PlaneGeometry, PMREMGenerator, Points, RedFormat, RGBAFormat, Scene, ShaderMaterial, SphereGeometry,
+  Texture, Vector3, BoxGeometry, Object3D, NoColorSpace, UnsignedByteType, WebGLRenderTarget,
 } from '../../vendor/three.js';
 
 const RAD = Math.PI / 180;
@@ -64,36 +64,23 @@ const inkGLSL = /* glsl */`
   float cut(float v, float at) { float w = fwidth(v) * 0.75 + 1e-4; return smoothstep(at - w, at + w, v); }
 `;
 
-/** Pack the greyscale atlas (coverage, day, evening, rock) into one RGBA texture. */
-export async function loadInkMap(url) {
-  const img = new Image();
-  img.src = url;
-  await img.decode();
-  const w = img.naturalWidth;
-  const h = img.naturalHeight / 4;
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  const x = c.getContext('2d', { willReadFrequently: true });
-  const out = new Uint8Array(w * h * 4);
-  for (let k = 0; k < 4; k++) {
-    x.drawImage(img, 0, -h * k);
-    const d = x.getImageData(0, 0, w, h).data;
-    // rows flipped: WebGL's first row is the bottom one
-    for (let r = 0; r < h; r++) {
-      let o = (h - 1 - r) * w * 4 + k;
-      for (let i = r * w * 4, e = i + w * 4; i < e; i += 4, o += 4) out[o] = d[i];
-    }
-  }
-  c.width = c.height = 0;
-  const t = new DataTexture(out, w, h, RGBAFormat, UnsignedByteType);
-  t.wrapS = MirroredRepeatWrapping;
-  t.magFilter = LinearFilter;
-  t.minFilter = LinearMipmapLinearFilter;
-  t.generateMipmaps = true;
-  t.colorSpace = NoColorSpace;
-  t.anisotropy = 4;
-  t.needsUpdate = true;
-  return t;
+/** Fetch a greyscale atlas: coverage, day, evening and rock, stacked top to bottom. */
+export async function loadInkMap(url) { const img = new Image(); img.src = url; await img.decode(); return img; }
+
+// Pack the four pictures of an atlas into the channels of one texture. The
+// graphics chip does it in a blink; reading the pixels back in script does not.
+function packInk(renderer, img) {
+  const src = new Texture(img); src.format = RedFormat; src.colorSpace = NoColorSpace; src.generateMipmaps = false; src.minFilter = src.magFilter = LinearFilter; src.needsUpdate = true;
+  const rt = new WebGLRenderTarget(img.naturalWidth, img.naturalHeight / 4, { format: RGBAFormat, type: UnsignedByteType, colorSpace: NoColorSpace, wrapS: MirroredRepeatWrapping, magFilter: LinearFilter, minFilter: LinearMipmapLinearFilter, generateMipmaps: true, anisotropy: 4, depthBuffer: false });
+  const mat = new ShaderMaterial({
+    uniforms: { atlas: { value: src } }, depthTest: false, depthWrite: false, blending: 0,
+    vertexShader: 'varying vec2 v; void main(){ v = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: 'uniform sampler2D atlas; varying vec2 v; float part(float k){ return texture2D(atlas, vec2(v.x, (v.y + 3.0 - k) / 4.0)).r; } void main(){ gl_FragColor = vec4(part(0.0), part(1.0), part(2.0), part(3.0)); }',
+  });
+  const quad = new Mesh(new PlaneGeometry(2, 2), mat); quad.frustumCulled = false; const scene = new Scene(); scene.add(quad);
+  const was = renderer.getRenderTarget(); renderer.setRenderTarget(rt); renderer.render(scene, new OrthographicCamera()); renderer.setRenderTarget(was);
+  src.dispose(); mat.dispose(); quad.geometry.dispose();
+  return rt.texture;
 }
 
 function inkMaterial(map, extra = {}) {
@@ -399,15 +386,15 @@ function chairlift() {
 const tmpA = new Vector3(); const tmpB = new Vector3();
 
 export class World {
-  constructor(renderer, maps) {
+  constructor(renderer, maps, sky = 'bluebird') {
     this.renderer = renderer;
     this.scene = new Scene();
     const s = this.scene;
     this.sky = new Mesh(new SphereGeometry(480, 48, 32), skyMaterial());
     this.sky.renderOrder = -10; this.sky.frustumCulled = false;
-    this.peak = panorama(420, 92, 30.6, -3.4, inkMaterial(maps.peak));
+    this.peak = panorama(420, 92, 30.6, -3.4, inkMaterial(packInk(renderer, maps.peak)));
     this.peak.renderOrder = -9;
-    this.wood = panorama(260, 92, 8.8, -8.0, inkMaterial(maps.wood));
+    this.wood = panorama(260, 92, 8.8, -8.0, inkMaterial(packInk(renderer, maps.wood)));
     this.wood.renderOrder = -8;
     this.backdrop = new Group();
     this.backdrop.add(this.sky, this.peak, this.wood);
@@ -434,11 +421,13 @@ export class World {
     this.shadows = [];
     this.time = 0;
     this.puffT = 9;
-    this.setSky('bluebird');
+    this.setSky(sky);
   }
 
   setSky(id) {
-    const k = SKIES[id] || SKIES.bluebird;
+    if (!SKIES[id]) id = 'bluebird';
+    if (this.skyId === id) return;
+    const k = SKIES[id];
     this.skyId = id; this.palette = k;
     // Inks are written straight to the screen, so skip colour management.
     const raw = (c) => { const n = parseInt(c.slice(1), 16); return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; };

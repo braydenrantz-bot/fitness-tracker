@@ -5,28 +5,30 @@ import { classify, gradeLanding, grabFrom } from '../core/tricks.js';
 
 export class ThrowInput {
   /** on: { launch(), land(jump), regrip(), hand() } */
-  constructor({ motion, rig, on }) {
-    this.kind = 'throw'; this.motion = motion; this.rig = rig; this.on = on;
+  constructor({ rig, on }) {
+    this.kind = 'throw'; this.rig = rig; this.on = on;
     this.armed = false; this.touches = new Map(); this.cur = null;
     this.detector = new FlightDetector({
       launch: () => { if (!this.armed) return; this.launchedAt = performance.now(); this.touches.clear(); this.cur = null; this.on.launch?.(); },
       catch: (r) => this.#caught(r),
       drop: () => { if (this.cur) this.cur.dropped = true; },
       noair: (i) => { if (this.armed && i.state === 'caught') this.on.hand?.(i); },
-      regrip: () => { if (this.armed) this.on.regrip?.(); },
+      regrip: () => this.on.regrip?.(), // even between throws, or we lose track of which end is the nose
     });
     const track = (e) => {
       const g = rig.glass(e); const now = performance.now();
       if (e.type === 'pointerdown') this.touches.set(e.pointerId, { ...g, t0: now, t1: Infinity });
       else { const t = this.touches.get(e.pointerId); if (t) { if (e.type !== 'pointermove') t.t1 = now; else Object.assign(t, g); } }
     };
-    for (const n of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) rig.el.addEventListener(n, track, { passive: true });
+    this.untrack = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'].map((n) => { rig.el.addEventListener(n, track, { passive: true }); return () => rig.el.removeEventListener(n, track); });
   }
 
   feed(s) { this.detector.push(s); }
 
   arm({ stance, switched, grabs = true }) { this.stance = stance; this.switched = switched; this.grabs = grabs; this.armed = true; this.detector.enabled = true; }
   disarm() { this.armed = false; this.detector.enabled = false; }
+  /** Let go of the page for good. */
+  close() { this.disarm(); this.untrack.forEach((f) => f()); }
 
   #caught(r) {
     if (!this.armed) return;

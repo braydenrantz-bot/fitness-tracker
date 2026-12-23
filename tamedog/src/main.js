@@ -1,13 +1,13 @@
 // Boot: fonts, art, sensors, then the first screen.
 
-import { App } from './app.js';
+import { App, wearOf } from './app.js';
 import { Rig, isPhone } from './platform/rig.js';
 import { Store, safeStorage } from './platform/store.js';
 import { Sound } from './platform/audio.js';
 import { Haptics } from './platform/haptics.js';
 import { codeFrom } from './platform/share.js';
 import { claudeHost } from './platform/host.js';
-import { MotionSource, isIOS } from './core/sensors.js';
+import { MotionSource } from './core/sensors.js';
 import { Stage } from './scene/stage.js';
 import { decodeLine } from './game/line.js';
 import { dogHeadSVG } from './ui/dog.js';
@@ -27,8 +27,8 @@ async function boot() {
   const host = await claudeHost();
   // A font that will not load must not hold the lift.
   const fonts = Promise.race([Promise.all(FONTS.map((f) => document.fonts.load(f, 'TAMEDOG 0123456789'))), new Promise((r) => setTimeout(r, 6000))]);
-  let stage;
-  try { [stage] = await Promise.all([Stage.create($('world'), { low: isPhone() && (navigator.deviceMemory || 8) <= 3 }), fonts]); } catch (e) {
+  const d = store.data; let stage;
+  try { stage = await Stage.create($('world'), { ready: fonts, low: isPhone() && (navigator.deviceMemory || 8) <= 3, sky: d.sky, board: d.board, stance: d.stance, ...wearOf(d.board, d) }); } catch (e) {
     console.error(e); sorry('The lift is not running', 'This browser could not start 3D graphics. Try a current version of Safari or Chrome.'); return;
   }
   $('world').addEventListener('webglcontextlost', (e) => { e.preventDefault(); sorry('Lost the light', 'The graphics chip dropped out.'); $('boot').classList.remove('out'); });
@@ -39,13 +39,15 @@ async function boot() {
   app.Play = Play; window.tamedog = app;
 
   const code = codeFrom(location.hash); const rival = code && decodeLine(code); if (rival) app.rival = rival;
-  window.addEventListener('hashchange', () => { const c = codeFrom(location.hash); const r = c && decodeLine(c); if (r && store.data.ready) { app.rival = r; opening(app); } });
+  window.addEventListener('hashchange', () => { const c = codeFrom(location.hash); const r = c && decodeLine(c); if (r && d.ready) { app.rival = r; opening(app); } });
 
-  // Android hands over the sensors without asking; iPhones want a tap first.
-  if (store.data.control === 'throw' && store.data.ready && !isIOS() && !host.motion) motion.start();
-  if (store.data.ready) opening(app); else app.show(Onboard, store.data.seen.step ? { step: store.data.seen.step } : {});
+  if (d.ready) opening(app); else app.show(Onboard, d.seen.step ? { step: d.seen.step } : {});
   app.start();
-  requestAnimationFrame(() => requestAnimationFrame(() => { $('boot').classList.add('out'); setTimeout(() => $('boot').hidden = true, 420); }));
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    $('boot').classList.add('out'); setTimeout(() => { $('boot').hidden = true; }, 420);
+    // Android mostly hands over the sensors without asking; iPhones want a tap first.
+    if (d.control === 'throw' && d.ready) motion.start({ quiet: true });
+  }));
 
   if ('serviceWorker' in navigator && location.protocol === 'https:' && !host.embedded) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
