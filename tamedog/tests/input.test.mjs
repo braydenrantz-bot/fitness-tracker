@@ -4,6 +4,7 @@ import { FlickInput, flightAt, heightAt, howToFlick, levels, makeFlight, pathOf,
 import { ThrowInput } from '../src/input/throw.js';
 import { classify, gradeLanding, grabFrom, grabSpots, parseId, trickName, ALL_IDS } from '../src/core/tricks.js';
 import { Store } from '../src/platform/store.js';
+import { Pace } from '../src/platform/pace.js';
 import { simulateThrow } from '../src/core/sim.js';
 
 const stroke = (x0, y0, x1, y1, ms = 120) => Array.from({ length: 9 }, (_, i) => ({ x: x0 + ((x1 - x0) * i) / 8, y: y0 + ((y1 - y0) * i) / 8, t: (ms / 1000) * (i / 8) }));
@@ -154,4 +155,15 @@ test('two open tabs do not wipe each other', () => {
   const [a, b] = tabs.map((x) => { const s = new Store(x.storage); s.watch(x.w); return s; });
   b.earn(500); b.log({ id: 'back1', landing: 'stomped' }); b.best('flick', 'lap', 4000); a.set({ sound: false });
   for (const s of [a, b, new Store(tabs[0].storage)]) assert.deepEqual([s.data.flakes, s.data.tricks.back1.n, s.data.best.flick.lap, s.data.sound], [500, 1, 4000, false]);
+});
+
+test('slow phones get a lighter picture, but only when that makes it smoother', () => {
+  // cost(share) is what one frame takes to draw; a 60 Hz screen shows it at the next tick.
+  const run = (cost, { floor = 0, hiccup = 0 } = {}) => { let share = 1; const seen = [1]; const p = new Pace((s) => { share = s; seen.push(s); }); for (let i = 0; i < 1500; i++) { const ticks = Math.ceil(Math.max(cost(share), floor) * 60 - 1e-6); p.frame(hiccup && i % 9 === 0 ? hiccup : ticks / 60); } return [share, seen]; };
+  assert.deepEqual(run(() => 0.006), [1, [1]], 'a fast phone is left alone');
+  assert.deepEqual(run(() => 0.006, { hiccup: 0.09 }), [1, [1]], 'the odd hiccup is not a slow phone');
+  assert.deepEqual(run(() => 0.006, { floor: 1 / 30 }), [1, [1, 0.78, 0.6, 1]], 'power saving: full sharpness comes back');
+  assert.deepEqual(run((s) => 0.026 * s * s), [0.78, [1, 0.78]], 'one step is enough');
+  assert.deepEqual(run((s) => 0.032 * s * s), [0.6, [1, 0.78, 0.6]], 'the first step hides behind the screen rate');
+  assert.deepEqual(run((s) => 0.12 * s * s), [0.6, [1, 0.78, 0.6]], 'very slow: the lightest there is');
 });

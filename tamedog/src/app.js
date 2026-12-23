@@ -6,6 +6,7 @@ import { dayKey, feedPass, passFor } from './game/quests.js';
 import { designById } from './scene/designs.js';
 import { SKIES } from './scene/world.js';
 import { coarse } from './platform/rig.js';
+import { Pace } from './platform/pace.js';
 
 const light = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => { const v = parseInt(hex.slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
 const contrast = (a, b) => { const [x, y] = [light(a), light(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
@@ -22,6 +23,7 @@ export class App {
     store.on(() => this.sync());
     motion.onSample = (s) => { this.#keepUpright(s); this.screen?.sample?.(s); };
     this.sync(); this.theme();
+    this.pace = new Pace((share) => { stage.sharp = share; stage.resize(rig.w, rig.h); });
     // First touch wakes the sound; every button ticks.
     window.addEventListener('pointerdown', () => { this.sound.wake(); this.sound.wind(this.store.data.sound && !this.quietAir); }, { capture: true });
     ui.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b && !b.dataset.hush) this.sound.play(b.classList.contains('round') ? 'back' : 'tap'); });
@@ -126,7 +128,8 @@ export class App {
     const tick = (t) => {
       requestAnimationFrame(tick);
       if (document.hidden) return;
-      const dt = this.last ? Math.min(0.05, (t - this.last) / 1000) : 0.016; this.last = t;
+      const real = this.last ? (t - this.last) / 1000 : 0.016; const dt = Math.min(0.05, real); this.last = t;
+      if (!this.stage.hidden) this.pace.frame(real);
       this.step(dt);
     };
     requestAnimationFrame(tick);

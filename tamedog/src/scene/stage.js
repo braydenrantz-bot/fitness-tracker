@@ -60,6 +60,7 @@ export class Stage {
     r.toneMapping = NoToneMapping;
     this.renderer = r;
     this.low = low;
+    this.sharp = 1; // share of the full resolution, lowered on slow phones
     this.camera = new PerspectiveCamera(40, 1, 0.05, 900);
     this.world = new World(r, maps, sky);
     this.scene = this.world.scene;
@@ -141,7 +142,7 @@ export class Stage {
 
   // ---- size --------------------------------------------------------------
 
-  resize(w, h, dpr = Math.min(window.devicePixelRatio || 1, this.low ? 1.5 : 2)) {
+  resize(w, h, dpr = Math.max(0.75, this.sharp * Math.min(window.devicePixelRatio || 1, this.low ? 1.5 : 2))) {
     this.w = Math.max(1, w); this.h = Math.max(1, h); this.dpr = dpr;
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(this.w, this.h, false);
